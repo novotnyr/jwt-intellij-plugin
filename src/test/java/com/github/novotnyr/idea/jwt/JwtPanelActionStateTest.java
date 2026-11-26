@@ -6,12 +6,16 @@ import com.github.novotnyr.idea.jwt.core.StringClaim;
 import com.github.novotnyr.idea.jwt.hs256.HS256Panel;
 import com.github.novotnyr.idea.jwt.hs256.HS256SignatureContext;
 import com.github.novotnyr.idea.jwt.hs384.HS384SignatureContext;
+import com.github.novotnyr.idea.jwt.rs256.RS256Panel;
+import com.github.novotnyr.idea.jwt.rs256.RS256SignatureContext;
+import com.github.novotnyr.idea.jwt.rs256.RsaUtils;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.ui.AnActionButton;
+import com.intellij.ui.EditorTextField;
 import com.intellij.ui.EditorNotificationPanel;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.util.ui.UIUtil;
@@ -23,6 +27,9 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import java.awt.Component;
 import java.awt.Container;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
 
 public class JwtPanelActionStateTest extends LightPlatformTestCase {
     public void testClaimActionsFollowCurrentTokenSecretAndSelection() {
@@ -101,6 +108,40 @@ public class JwtPanelActionStateTest extends LightPlatformTestCase {
             assertFalse(verifySignature.isEnabled());
         } finally {
             panel.getRootPanel().removeNotify();
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testRs256VerificationIgnoresMalformedPrivateKeyDraft() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        var pair = generator.generateKeyPair();
+        String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic());
+        String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate());
+        RS256SignatureContext signingContext = new RS256SignatureContext.Builder()
+                .withPublicKey(publicKey)
+                .withPrivateKey(privateKey)
+                .build();
+        Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.RS256, signingContext, false);
+
+        JwtPanel panel = new JwtPanel(getProject());
+        try {
+            panel.setJwt(new Jwt(signed.toString()));
+            RS256Panel rsaPanel = (RS256Panel) panel.getSecretPanel();
+            ((EditorTextField) rsaPanel.getPublicKeyInput()).setText(publicKey);
+            ((EditorTextField) rsaPanel.getPrivateKeyInput()).setText("malformed private key draft");
+
+            JButton verifySignature = findVerifySignatureButton(panel.getVerificationToolbarComponent());
+            JLabel signatureMessage = findComponentNamed(panel.getRootPanel(),
+                    "jwt.signature.message", JLabel.class);
+            assertNotNull(verifySignature);
+            assertNotNull(signatureMessage);
+            assertTrue(verifySignature.isEnabled());
+
+            verifySignature.doClick();
+
+            assertEquals("Signature verified", signatureMessage.getText());
+        } finally {
             Disposer.dispose(panel);
         }
     }

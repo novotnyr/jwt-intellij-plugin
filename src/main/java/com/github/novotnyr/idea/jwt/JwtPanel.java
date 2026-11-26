@@ -567,7 +567,7 @@ public class JwtPanel implements Disposable {
             if (rsaPanel != null) {
                 DecodedJWT decodedJwt = originalJwt.getDecodedJwt();
                 signatureError = runRsaOperation("Verifying RSA JWT", () -> {
-                    SignatureContext context = RsaKeyParser.parse(keyText.publicKey(), keyText.privateKey());
+                    SignatureContext context = RsaKeyParser.parse(keyText.publicKey(), "");
                     return this.signatureValidator.validate(decodedJwt, context);
                 });
                 if (signatureError == null || !isCurrentRsaInput(rsaPanel, keyText, originalJwt, encodedJwt)) {
