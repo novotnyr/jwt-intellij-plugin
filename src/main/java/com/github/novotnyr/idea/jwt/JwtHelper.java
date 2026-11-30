@@ -5,8 +5,8 @@ import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.novotnyr.idea.jwt.core.JwtDecoder;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
@@ -28,9 +28,8 @@ public class JwtHelper {
     public static String prettyUnbase64Json(String base64json) {
         try {
             ObjectMapper objectMapper = new ObjectMapper();
-            String rawJson = unbase64(base64json);
-            Object o = objectMapper.readValue(rawJson, Object.class);
-            return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(o);
+            return objectMapper.writerWithDefaultPrettyPrinter()
+                    .writeValueAsString(new JwtDecoder().parsePayload(base64json));
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Illegal JSON", e);
         }

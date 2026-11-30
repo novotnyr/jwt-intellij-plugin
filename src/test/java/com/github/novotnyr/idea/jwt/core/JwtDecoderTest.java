@@ -83,21 +83,21 @@ public class JwtDecoderTest {
 
     @Test
     public void rejectsNullAndNonObjectHeaders() {
-        assertHeaderError("", "The JWT header must be a JSON object");
-        assertHeaderError(encode("null"), "The JWT header must be a JSON object");
-        assertHeaderError(encode("[]"), "The JWT header must be a JSON object");
+        assertHeaderError("", "Header is not a single JSON object.");
+        assertHeaderError(encode("null"), "Header is not a single JSON object.");
+        assertHeaderError(encode("[]"), "Header is not a single JSON object.");
     }
 
     @Test
     public void rejectsMalformedAndTrailingHeaderContent() {
-        assertHeaderError(encode("{"), "Cannot decode the JWT header");
-        assertHeaderError(encode("{} {}"), "Cannot decode the JWT header");
-        assertHeaderError(encode("{} trailing"), "Cannot decode the JWT header");
+        assertHeaderError(encode("{"), "Header is not valid JSON.");
+        assertHeaderError(encode("{} {}"), "Header is not valid JSON.");
+        assertHeaderError(encode("{} trailing"), "Header is not valid JSON.");
     }
 
     @Test
     public void rejectsInvalidBase64UrlHeader() {
-        assertHeaderError("%%", "Cannot decode the JWT header");
+        assertHeaderError("%%", "Header is not valid unpadded Base64URL.");
     }
 
     @Test
@@ -130,8 +130,108 @@ public class JwtDecoderTest {
         payload[payload.length - 3] = (byte) 0x80; // Continuation byte without a leading byte.
         String encoded = encode(HEADER) + "." + encode(payload) + ".c2ln";
 
-        JWTDecodeException error = assertThrows(JWTDecodeException.class, () -> this.decoder.decode(encoded));
-        assertEquals("The JWT payload must be UTF-8 encoded", error.getMessage());
+        JwtFormatException error = assertThrows(JwtFormatException.class, () -> this.decoder.decode(encoded));
+        assertEquals(JwtFormatIssue.Segment.PAYLOAD, error.issue().segment());
+        assertEquals(JwtFormatIssue.Reason.INVALID_UTF8, error.issue().reason());
+    }
+
+    @Test
+    public void reportsWrongPartCountBeforeAttemptingSegmentDecoding() {
+        for (String token : List.of("%%.%%", "%%.%%.%%.%%")) {
+            JwtFormatException error = assertThrows(JwtFormatException.class, () -> this.decoder.decode(token));
+            assertEquals(JwtFormatIssue.Segment.STRUCTURE, error.issue().segment());
+            assertEquals(JwtFormatIssue.Reason.WRONG_PART_COUNT, error.issue().reason());
+            assertEquals("Expected three dot-separated JWT parts.", error.getMessage());
+        }
+    }
+
+    @Test
+    public void rejectsPaddingInHeaderAndPayloadAndClassifiesSignaturePadding() {
+        String header = encode(HEADER);
+        String payload = encode("{}");
+
+        assertFormatError(header + "=." + payload + "." + encode(new byte[32]),
+                JwtFormatIssue.Segment.HEADER, JwtFormatIssue.Reason.INVALID_BASE64URL);
+        assertFormatError(header + "." + payload + "=." + encode(new byte[32]),
+                JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.INVALID_BASE64URL);
+
+        JwtFormatIssue signatureIssue = this.decoder.parse(header + "." + payload + "." + encode(new byte[32]) + "=")
+                .signatureFormatIssue().orElseThrow();
+        assertEquals(JwtFormatIssue.Segment.SIGNATURE, signatureIssue.segment());
+        assertEquals(JwtFormatIssue.Reason.INVALID_BASE64URL, signatureIssue.reason());
+    }
+
+    @Test
+    public void classifiesInvalidBase64UrlAndJsonFailuresBySegment() {
+        assertFormatError("%%." + encode("{}") + "." + encode(new byte[32]),
+                JwtFormatIssue.Segment.HEADER, JwtFormatIssue.Reason.INVALID_BASE64URL);
+        assertFormatError(encode(HEADER) + ".A." + encode(new byte[32]),
+                JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.INVALID_BASE64URL);
+
+        assertFormatError(encode(HEADER) + "." + encode(new byte[]{(byte) 0x80}) + "." + encode(new byte[32]),
+                JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.INVALID_UTF8);
+        assertFormatError(encode(HEADER) + "." + encode("{") + "." + encode(new byte[32]),
+                JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.INVALID_JSON);
+        assertFormatError(encode(HEADER) + "." + encode("[]") + "." + encode(new byte[32]),
+                JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.NOT_JSON_OBJECT);
+        assertFormatError(encode(HEADER) + "." + encode("{} {}") + "." + encode(new byte[32]),
+                JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.INVALID_JSON);
+    }
+
+    @Test
+    public void classifiesMissingAndWrongLengthHmacSignaturesWithoutVerifyingThem() {
+        String header256 = encode("{\"alg\":\"HS256\"}");
+        String header384 = encode("{\"alg\":\"HS384\"}");
+        String payload = encode("{}");
+
+        JwtFormatIssue missing = this.decoder.parse(header256 + "." + payload + ".").signatureFormatIssue().orElseThrow();
+        assertEquals(JwtFormatIssue.Reason.MISSING_SIGNATURE, missing.reason());
+        JwtFormatIssue short256 = this.decoder.parse(header256 + "." + payload + "." + encode(new byte[31]))
+                .signatureFormatIssue().orElseThrow();
+        assertEquals(JwtFormatIssue.Reason.INVALID_SIGNATURE_LENGTH, short256.reason());
+        assertEquals(32, short256.expectedSignatureLength());
+        JwtFormatIssue short384 = this.decoder.parse(header384 + "." + payload + "." + encode(new byte[47]))
+                .signatureFormatIssue().orElseThrow();
+        assertEquals(48, short384.expectedSignatureLength());
+
+        assertTrue(this.decoder.parse(header256 + "." + payload + "." + encode(new byte[32]))
+                .signatureFormatIssue().isEmpty());
+        assertTrue(this.decoder.parse(header384 + "." + payload + "." + encode(new byte[48]))
+                .signatureFormatIssue().isEmpty());
+    }
+
+    @Test
+    public void keepsReadableUnsupportedAlgorithmsAndEmptyNoneSignature() {
+        String payload = encode("{}");
+        ParsedJwt none = this.decoder.parse(encode("{\"alg\":\"none\"}") + "." + payload + ".");
+        assertEquals("none", none.getAlgorithm());
+        assertTrue(none.signatureFormatIssue().isEmpty());
+
+        ParsedJwt unsupported = this.decoder.parse(encode("{\"alg\":\"PS256\"}") + "." + payload + "." + encode(new byte[]{1, 2}));
+        assertEquals("PS256", unsupported.getAlgorithm());
+        assertTrue(unsupported.signatureFormatIssue().isEmpty());
+    }
+
+    @Test
+    public void preservesOriginalSegmentsAndReadableNumericPrecisionWithMalformedSignature() {
+        String encodedHeader = encode(HEADER);
+        String encodedPayload = encode("{\"large\":9007199254740993}");
+        String token = encodedHeader + "." + encodedPayload + ".%";
+
+        ParsedJwt parsed = this.decoder.parse(token);
+
+        assertEquals(token, parsed.getToken());
+        assertEquals(encodedHeader, parsed.getHeader());
+        assertEquals(encodedPayload, parsed.getPayload());
+        assertEquals(new BigInteger("9007199254740993"), parsed.payload().get("large").bigIntegerValue());
+        assertEquals(JwtFormatIssue.Reason.INVALID_BASE64URL,
+                parsed.signatureFormatIssue().orElseThrow().reason());
+    }
+
+    private void assertFormatError(String token, JwtFormatIssue.Segment segment, JwtFormatIssue.Reason reason) {
+        JwtFormatException error = assertThrows(JwtFormatException.class, () -> this.decoder.decode(token));
+        assertEquals(segment, error.issue().segment());
+        assertEquals(reason, error.issue().reason());
     }
 
     private static String token(String payload) {

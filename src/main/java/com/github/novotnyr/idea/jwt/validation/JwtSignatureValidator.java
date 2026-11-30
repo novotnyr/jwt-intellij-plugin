@@ -20,7 +20,7 @@ public class JwtSignatureValidator {
             algorithm.verify(jwt);
             return Optional.empty();
         } catch (SignatureVerificationException e) {
-            return Optional.of(new SignatureError());
+            return Optional.of(SignatureError.forMismatch());
         } catch (IllegalArgumentException e) {
             return Optional.of(SignatureError.forEmptySecret());
         } catch (UnknownAlgorithmException e) {
