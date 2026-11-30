@@ -1,6 +1,7 @@
 package com.github.novotnyr.idea.jwt.ui.secretpanel;
 
 import com.github.novotnyr.idea.jwt.SignatureContext;
+import com.github.novotnyr.idea.jwt.SignatureVerificationContext;
 import com.intellij.openapi.Disposable;
 import com.intellij.ui.TextAccessor;
 import org.jspecify.annotations.NonNull;
@@ -19,7 +20,11 @@ public abstract class SecretPanel implements Disposable {
 
     public abstract SignatureContext getSignatureContext();
 
-    public abstract JwtStatus getStatus();
+    public abstract SignatureVerificationContext getSignatureVerificationContext();
+
+    public abstract boolean canSign();
+
+    public abstract boolean canVerify();
 
     public abstract void setSignatureContext(SignatureContext signatureContext);
 

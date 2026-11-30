@@ -46,7 +46,7 @@ public class JwtBuilder {
     }
 
     public String sign(String algorithmName, SignatureContext signatureContext) {
-        Algorithm algorithm = this.algorithmResolver.resolve(algorithmName, signatureContext);
+        Algorithm algorithm = this.algorithmResolver.resolveForSigning(algorithmName, signatureContext);
         if (!this.headerClaimsSupplied) {
             this.headerClaims.put(HeaderParams.ALGORITHM, algorithm.getName());
             this.headerClaims.put(HeaderParams.TYPE, "JWT");

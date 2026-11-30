@@ -14,8 +14,9 @@ import com.github.novotnyr.idea.jwt.hs384.HS384Panel;
 import com.github.novotnyr.idea.jwt.rs256.RS256Panel;
 import com.github.novotnyr.idea.jwt.rs256.RS256SignatureContext;
 import com.github.novotnyr.idea.jwt.rs256.RsaKeyParser;
+import com.github.novotnyr.idea.jwt.rs256.RsaKeyText;
 import com.github.novotnyr.idea.jwt.ui.ClaimTableTransferHandler;
-import com.github.novotnyr.idea.jwt.ui.IdePreferenceNewSignatureContextProvider;
+import com.github.novotnyr.idea.jwt.ui.IdePreferenceRsaKeyTextProvider;
 import com.github.novotnyr.idea.jwt.ui.preferences.PluginPreferences;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SecretPanel;
 import com.github.novotnyr.idea.jwt.validation.ClaimError;
@@ -99,7 +100,6 @@ import java.util.function.Supplier;
 
 import static com.github.novotnyr.idea.jwt.ClaimDialog.Mode.EDIT;
 import static com.github.novotnyr.idea.jwt.ClaimDialog.Mode.VIEW;
-import static com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus.MUTABLE;
 
 public class JwtPanel implements Disposable {
     private static final Logger LOG = Logger.getInstance(JwtPanel.class);
@@ -109,7 +109,7 @@ public class JwtPanel implements Disposable {
     private final Project project;
 
     /**
-     * Loads configured RSA key files and parses their PEM content off the EDT.
+     * Loads configured RSA key text off the EDT.
      * The completion handler applies the result on the EDT only if the panel still owns the captured key text.
      */
     private final Executor rsaExecutor;
@@ -567,15 +567,15 @@ public class JwtPanel implements Disposable {
             if (rsaPanel != null) {
                 DecodedJWT decodedJwt = originalJwt.getDecodedJwt();
                 signatureError = runRsaOperation("Verifying RSA JWT", () -> {
-                    SignatureContext context = RsaKeyParser.parse(keyText.publicKey(), "");
-                    return this.signatureValidator.validate(decodedJwt, context);
+                    return this.signatureValidator.validate(decodedJwt,
+                            RsaKeyParser.parseForVerification(keyText.publicKey()));
                 });
                 if (signatureError == null || !isCurrentRsaInput(rsaPanel, keyText, originalJwt, encodedJwt)) {
                     return;
                 }
             } else {
                 signatureError = this.signatureValidator.validate(originalJwt.getDecodedJwt(),
-                        this.secretPanel.getSignatureContext());
+                        this.secretPanel.getSignatureVerificationContext());
             }
             if (signatureError.isPresent()) {
                 showVerificationResult("Signature invalid: " + signatureError.get().message(), true);
@@ -638,7 +638,7 @@ public class JwtPanel implements Disposable {
             return "Read-only: Enter a shared secret in the " + secretTabTitle + " tab to edit claims.";
         }
         if (this.secretPanel instanceof RS256Panel) {
-            return "Read-only: Enter the RSA public and private keys in the " + secretTabTitle + " tab to edit claims.";
+            return "Read-only: Enter the RSA private key in the " + secretTabTitle + " tab to edit claims.";
         }
         return "Read-only: The token's algorithm is not supported.";
     }
@@ -663,7 +663,7 @@ public class JwtPanel implements Disposable {
             String encodedJwt = originalJwt.toString();
             try {
                 Jwt updatedJwt = runRsaOperation("Updating RSA JWT", () -> {
-                    SignatureContext context = RsaKeyParser.parse(keyText.publicKey(), keyText.privateKey());
+                    SignatureContext context = RsaKeyParser.parseForSigning(keyText.privateKey());
                     Jwt jwtToUpdate = new Jwt(encodedJwt);
                     jwtToUpdate.setSignatureContext(context);
                     if (updatedClaim != null) {
@@ -757,9 +757,9 @@ public class JwtPanel implements Disposable {
             return "Unsupported algorithm " + algorithm;
         }
         if (this.secretPanel instanceof RS256Panel rsaPanel) {
-            return rsaPanel.snapshotKeyText().publicKey().isBlank() ? "Enter the RSA public key" : null;
+            return rsaPanel.canVerify() ? null : "Enter the RSA public key";
         }
-        return isValidatable() ? null : "Enter the shared secret";
+        return this.secretPanel.canVerify() ? null : "Enter the shared secret";
     }
 
     private void showVerificationResult(String result, boolean warning) {
@@ -878,7 +878,7 @@ public class JwtPanel implements Disposable {
 
         SecretPanel panel = this.secretPanels.get(algorithm);
         if (panel == null) {
-            panel = SecretPanelFactory.create(this.project, algorithm, SignatureContext.EMPTY);
+            panel = SecretPanelFactory.create(this.project, algorithm);
             Disposer.register(this, panel);
             this.secretPanels.put(algorithm, panel);
             if (panel instanceof RS256Panel rs256Panel) {
@@ -890,12 +890,12 @@ public class JwtPanel implements Disposable {
     }
 
     private void loadDefaultRsaKeys(RS256Panel panel) {
-        IdePreferenceNewSignatureContextProvider provider = new IdePreferenceNewSignatureContextProvider(this.project);
+        IdePreferenceRsaKeyTextProvider provider = new IdePreferenceRsaKeyTextProvider(this.project);
         RS256Panel.KeyTextSnapshot initialText = panel.snapshotKeyText();
         long generation = ++this.rsaDefaultsGeneration;
-        CompletableFuture.supplyAsync(() -> provider.<SignatureContext>createSignatureContext(SignatureAlgorithm.RS256),
+        CompletableFuture.supplyAsync(provider::load,
                         this.rsaExecutor)
-                .whenComplete((context, error) -> SwingUtilities.invokeLater(() -> {
+                .whenComplete((keyText, error) -> SwingUtilities.invokeLater(() -> {
                     if (error != null) {
                         LOG.warn("Cannot load default RSA keys", error);
                         return;
@@ -905,14 +905,12 @@ public class JwtPanel implements Disposable {
                             || !panel.snapshotKeyText().equals(initialText)) {
                         return;
                     }
-                    if (context instanceof RS256SignatureContext) {
-                        if (this.secretPanel == panel) {
-                            setSignatureContext(context);
-                        } else {
-                            panel.setSignatureContext(context);
-                        }
-                        this.rsaDefaultsText = panel.snapshotKeyText();
+                    if (this.secretPanel == panel) {
+                        setRsaKeyText(keyText);
+                    } else {
+                        panel.setRsaKeyText(keyText);
                     }
+                    this.rsaDefaultsText = panel.snapshotKeyText();
                 }));
     }
 
@@ -1032,12 +1030,21 @@ public class JwtPanel implements Disposable {
         onSignatureInputChanged();
     }
 
-    private boolean isEditable() {
-        return MUTABLE == this.secretPanel.getStatus();
+    public void setRsaKeyText(RsaKeyText keyText) {
+        if (!(this.secretPanel instanceof RS256Panel rsaPanel)) {
+            throw new IllegalStateException("The active secret panel is not RS256");
+        }
+        this.secretPanel.removeSignatureContextChangedListener();
+        try {
+            rsaPanel.setRsaKeyText(keyText);
+        } finally {
+            configureSecretTextFieldListeners();
+        }
+        onSignatureInputChanged();
     }
 
-    private boolean isValidatable() {
-        return this.secretPanel.getStatus().isValidatable();
+    private boolean isEditable() {
+        return this.secretPanel.canSign();
     }
 
     public SecretPanel getSecretPanel() {

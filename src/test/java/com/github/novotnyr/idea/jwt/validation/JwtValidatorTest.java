@@ -11,6 +11,9 @@ import com.github.novotnyr.idea.jwt.core.JwtFactory;
 import com.github.novotnyr.idea.jwt.core.NumericDate;
 import com.github.novotnyr.idea.jwt.core.StringClaim;
 import com.github.novotnyr.idea.jwt.hs256.HS256SignatureContext;
+import com.github.novotnyr.idea.jwt.hs256.HS256SignatureVerificationContext;
+import com.github.novotnyr.idea.jwt.hs384.HS384SignatureContext;
+import com.github.novotnyr.idea.jwt.hs384.HS384SignatureVerificationContext;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -131,7 +134,7 @@ public class JwtValidatorTest {
         assertEquals("yes", jwt.getDecodedJwt().getClaim("iat").asString());
 
         JwtValidator validator = new JwtValidator(CLOCK);
-        JwtErrors validSignature = validator.validate(jwt, context);
+        JwtErrors validSignature = validator.validate(jwt, new HS256SignatureVerificationContext("secret"));
         assertEquals(List.of("iat"), validSignature.claimErrors().stream().map(ClaimError::getClaim).toList());
         assertEquals("Illegal type: NumericDate must be a JSON number",
                 validSignature.claimErrors().getFirst().getMessage());
@@ -139,7 +142,7 @@ public class JwtValidatorTest {
 
         String[] parts = jwt.toString().split("\\.");
         Jwt tampered = new Jwt(parts[0] + "." + encode("{\"iat\":\"no\"}") + "." + parts[2]);
-        JwtErrors invalidSignature = validator.validate(tampered, context);
+        JwtErrors invalidSignature = validator.validate(tampered, new HS256SignatureVerificationContext("secret"));
         assertTrue(invalidSignature.hasSignatureError());
     }
 
@@ -185,10 +188,26 @@ public class JwtValidatorTest {
         Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.HS256,
                 new HS256SignatureContext("right secret"), false);
         JwtValidator validator = new JwtValidator(CLOCK);
-        JwtErrors errors = validator.validate(new Jwt(signed.toString()), new HS256SignatureContext("wrong secret"));
+        JwtErrors errors = validator.validate(new Jwt(signed.toString()),
+                new HS256SignatureVerificationContext("wrong secret"));
         assertTrue(errors.claimErrors().isEmpty());
         assertTrue(errors.hasSignatureError());
-        assertEquals("Signature failed", errors.signatureError().message());
+        assertEquals("Signature verification failed", errors.signatureError().message());
+    }
+
+    @Test
+    public void hs384UsesSeparateVerificationContextAndRejectsWrongPassword() {
+        Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.HS384,
+                new HS384SignatureContext(SIGNING_SECRET), false);
+        JwtValidator validator = new JwtValidator(CLOCK);
+
+        JwtErrors valid = validator.validate(new Jwt(signed.toString()),
+                new HS384SignatureVerificationContext(SIGNING_SECRET));
+        JwtErrors invalid = validator.validate(new Jwt(signed.toString()),
+                new HS384SignatureVerificationContext("wrong secret"));
+
+        assertFalse(valid.hasSignatureError());
+        assertTrue(invalid.hasSignatureError());
     }
 
     @Test
@@ -196,7 +215,7 @@ public class JwtValidatorTest {
         DecodedJWT jwt = signedToken(NOW.plusSeconds(60));
         JwtValidator validator = new JwtValidator(CLOCK);
 
-        JwtErrors errors = validator.validate(jwt, new HS256SignatureContext(SIGNING_SECRET));
+        JwtErrors errors = validator.validate(jwt, new HS256SignatureVerificationContext(SIGNING_SECRET));
 
         assertTrue(errors.claimErrors().isEmpty());
         assertFalse(errors.hasSignatureError());
@@ -208,7 +227,7 @@ public class JwtValidatorTest {
         DecodedJWT jwt = signedToken(Instant.EPOCH);
         JwtValidator validator = new JwtValidator(CLOCK);
 
-        JwtErrors errors = validator.validate(jwt, new HS256SignatureContext(SIGNING_SECRET));
+        JwtErrors errors = validator.validate(jwt, new HS256SignatureVerificationContext(SIGNING_SECRET));
 
         assertEquals(List.of("exp"), errors.claimErrors().stream().map(ClaimError::getClaim).toList());
         assertFalse(errors.hasSignatureError());
@@ -220,9 +239,10 @@ public class JwtValidatorTest {
         Jwt jwt = JwtFactory.getInstance().newJwt(SignatureAlgorithm.HS256, context, false);
         jwt.setPayloadClaim(DateClaim.fromNumericDate("exp", NumericDate.fromInstant(NOW.plusNanos(1))));
         JwtValidator validator = new JwtValidator(CLOCK);
+        HS256SignatureVerificationContext verificationContext = new HS256SignatureVerificationContext(SIGNING_SECRET);
 
-        JwtErrors pluginErrors = validator.validate(jwt.getDecodedJwt(), context);
-        JwtErrors auth0Errors = validator.validate(JWT.decode(jwt.toString()), context);
+        JwtErrors pluginErrors = validator.validate(jwt.getDecodedJwt(), verificationContext);
+        JwtErrors auth0Errors = validator.validate(JWT.decode(jwt.toString()), verificationContext);
 
         assertTrue(pluginErrors.claimErrors().isEmpty());
         assertFalse(pluginErrors.hasSignatureError());
@@ -256,24 +276,25 @@ public class JwtValidatorTest {
         DecodedJWT jwt = signedToken(Instant.EPOCH);
         JwtValidator validator = new JwtValidator(CLOCK);
 
-        JwtErrors errors = validator.validate(jwt, new HS256SignatureContext("wrong secret"));
+        JwtErrors errors = validator.validate(jwt, new HS256SignatureVerificationContext("wrong secret"));
 
         assertEquals(List.of("exp"), errors.claimErrors().stream().map(ClaimError::getClaim).toList());
         assertTrue(errors.hasSignatureError());
-        assertEquals("Signature failed", errors.signatureError().message());
+        assertEquals("Signature verification failed", errors.signatureError().message());
     }
 
     @Test
     public void reusedValidatorReturnsIndependentResults() {
         JwtValidator validator = new JwtValidator(CLOCK);
 
-        JwtErrors invalid = validator.validate(signedToken(Instant.EPOCH), new HS256SignatureContext("wrong secret"));
+        JwtErrors invalid = validator.validate(signedToken(Instant.EPOCH),
+                new HS256SignatureVerificationContext("wrong secret"));
         JwtErrors claimsOnly = validator.validateClaims(token("{}"));
         JwtErrors valid = validator.validate(signedToken(NOW.plusSeconds(60)),
-                new HS256SignatureContext(SIGNING_SECRET));
+                new HS256SignatureVerificationContext(SIGNING_SECRET));
 
         assertEquals(List.of("exp"), invalid.claimErrors().stream().map(ClaimError::getClaim).toList());
-        assertEquals("Signature failed", invalid.signatureError().message());
+        assertEquals("Signature verification failed", invalid.signatureError().message());
         assertTrue(claimsOnly.claimErrors().isEmpty());
         assertFalse(claimsOnly.hasSignatureError());
         assertTrue(valid.claimErrors().isEmpty());
@@ -284,7 +305,7 @@ public class JwtValidatorTest {
     public void signatureValidatorAcceptsValidSignatureOnExpiredJwt() {
         DecodedJWT jwt = signedToken(Instant.EPOCH);
         JwtSignatureValidator validator = new JwtSignatureValidator();
-        assertTrue(validator.validate(jwt, new HS256SignatureContext(SIGNING_SECRET)).isEmpty());
+        assertTrue(validator.validate(jwt, new HS256SignatureVerificationContext(SIGNING_SECRET)).isEmpty());
     }
 
     private static JwtErrors validate(String payload) {

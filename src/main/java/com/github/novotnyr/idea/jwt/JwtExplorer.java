@@ -105,10 +105,13 @@ public class JwtExplorer extends SimpleToolWindowPanel implements Disposable {
                 NewJwtDialog dialog = new NewJwtDialog(JwtExplorer.this.project);
                 if (dialog.showAndGet()) {
                     Jwt jwt = dialog.getJwt();
-                    SignatureContext signatureContext = dialog.getSignatureContext();
                     JwtExplorer.this.jwt = jwt;
                     JwtExplorer.this.jwtPanel.setJwt(jwt);
-                    JwtExplorer.this.jwtPanel.setSignatureContext(signatureContext);
+                    if (SignatureAlgorithm.RS256.equals(jwt.getAlgorithm())) {
+                        JwtExplorer.this.jwtPanel.setRsaKeyText(dialog.getRsaKeyText());
+                    } else {
+                        JwtExplorer.this.jwtPanel.setSignatureContext(dialog.getSignatureContext());
+                    }
                     setEncodedJwtSilently(jwt);
                 }
             }

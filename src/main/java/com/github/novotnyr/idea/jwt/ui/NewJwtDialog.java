@@ -5,8 +5,8 @@ import com.github.novotnyr.idea.jwt.SignatureContext;
 import com.github.novotnyr.idea.jwt.core.Jwt;
 import com.github.novotnyr.idea.jwt.core.JwtFactory;
 import com.github.novotnyr.idea.jwt.rs256.RS256Panel;
-import com.github.novotnyr.idea.jwt.rs256.RS256SignatureContext;
 import com.github.novotnyr.idea.jwt.rs256.RsaKeyParser;
+import com.github.novotnyr.idea.jwt.rs256.RsaKeyText;
 import com.github.novotnyr.idea.jwt.rs256.RsaKeyValidationException;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SecretPanel;
 import com.intellij.openapi.diagnostic.Logger;
@@ -35,12 +35,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 
-import static com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus.MUTABLE;
-
 public class NewJwtDialog extends DialogWrapper {
     private static final Logger LOG = Logger.getInstance(NewJwtDialog.class);
 
-    private record AcceptedJwt(Jwt jwt, SignatureContext signatureContext) {
+    private record AcceptedJwt(Jwt jwt, SignatureContext signatureContext, RsaKeyText rsaKeyText) {
     }
 
     private final JwtFactory jwtFactory = JwtFactory.getInstance();
@@ -65,6 +63,7 @@ public class NewJwtDialog extends DialogWrapper {
     private SecretPanel secretPanel;
     private Jwt acceptedJwt;
     private SignatureContext acceptedSignatureContext;
+    private RsaKeyText acceptedRsaKeyText;
     private RS256Panel.KeyTextSnapshot invalidRsaText;
     private ValidationInfo rsaValidationError;
     private long rsaValidationGeneration;
@@ -94,7 +93,7 @@ public class NewJwtDialog extends DialogWrapper {
     private void onAlgorithmComboBoxItemSelected(String algorithmName) {
         SecretPanel selectedPanel = this.secretPanels.get(algorithmName);
         if (selectedPanel == null) {
-            selectedPanel = SecretPanelFactory.create(this.project, algorithmName, SignatureContext.EMPTY);
+            selectedPanel = SecretPanelFactory.create(this.project, algorithmName);
             Disposer.register(getDisposable(), selectedPanel);
             this.secretPanels.put(algorithmName, selectedPanel);
             if (selectedPanel instanceof RS256Panel rsaPanel) {
@@ -118,19 +117,17 @@ public class NewJwtDialog extends DialogWrapper {
     }
 
     private void loadDefaultRsaKeys(RS256Panel panel) {
-        IdePreferenceNewSignatureContextProvider provider = new IdePreferenceNewSignatureContextProvider(this.project);
+        IdePreferenceRsaKeyTextProvider provider = new IdePreferenceRsaKeyTextProvider(this.project);
         RS256Panel.KeyTextSnapshot initialText = panel.snapshotKeyText();
-        CompletableFuture.supplyAsync(() -> provider
-                        .<SignatureContext>createSignatureContext("RS256"), this.rsaExecutor)
-                .whenComplete((context, error) -> SwingUtilities.invokeLater(() -> {
+        CompletableFuture.supplyAsync(provider::load, this.rsaExecutor)
+                .whenComplete((keyText, error) -> SwingUtilities.invokeLater(() -> {
                     if (error != null) {
                         LOG.warn("Cannot load default RSA keys", error);
                         return;
                     }
                     if (!isDisposed() && this.secretPanels.get("RS256") == panel
-                            && panel.snapshotKeyText().equals(initialText)
-                            && context instanceof RS256SignatureContext) {
-                        panel.setSignatureContext(context);
+                            && panel.snapshotKeyText().equals(initialText)) {
+                        panel.setRsaKeyText(keyText);
                     }
                 }));
     }
@@ -158,8 +155,8 @@ public class NewJwtDialog extends DialogWrapper {
     @Nullable
     @Override
     protected ValidationInfo doValidate() {
-        if (MUTABLE != this.secretPanel.getStatus()) {
-            return new ValidationInfo("Missing secret or keypair", this.secretPanel.getBaloonableComponent());
+        if (!this.secretPanel.canSign()) {
+            return new ValidationInfo("Missing secret or RSA private key", this.secretPanel.getBaloonableComponent());
         }
         if (this.secretPanel instanceof RS256Panel rsaPanel) {
             if (this.rsaValidationInProgress) {
@@ -186,7 +183,8 @@ public class NewJwtDialog extends DialogWrapper {
             return;
         }
         SignatureContext signatureContext = this.secretPanel.getSignatureContext();
-        accept(this.jwtFactory.newJwt(getAlgorithm(), signatureContext, isAddingIat()), signatureContext);
+        accept(this.jwtFactory.newJwt(getAlgorithm(), signatureContext, isAddingIat()), signatureContext,
+                RsaKeyText.EMPTY);
     }
 
     private void validateRsaAndAccept(RS256Panel panel) {
@@ -196,8 +194,9 @@ public class NewJwtDialog extends DialogWrapper {
         this.rsaValidationInProgress = true;
         setOKActionEnabled(false);
         CompletableFuture.supplyAsync(() -> {
-            SignatureContext context = RsaKeyParser.parse(snapshot.publicKey(), snapshot.privateKey());
-            return new AcceptedJwt(this.jwtFactory.newJwt("RS256", context, addIat), context);
+            SignatureContext context = RsaKeyParser.parseForSigning(snapshot.privateKey());
+            return new AcceptedJwt(this.jwtFactory.newJwt("RS256", context, addIat), context,
+                    new RsaKeyText(snapshot.publicKey(), snapshot.privateKey()));
         }, this.rsaExecutor).whenComplete((result, error) ->
                 SwingUtilities.invokeLater(() -> finishRsaValidation(panel, snapshot, addIat, generation, result, error)));
     }
@@ -219,8 +218,7 @@ public class NewJwtDialog extends DialogWrapper {
                 setErrorInfoAll(List.of());
                 return;
             }
-            JComponent input = keyError.getField() == RsaKeyValidationException.Field.PUBLIC
-                    ? panel.getPublicKeyInput() : panel.getPrivateKeyInput();
+            JComponent input = panel.getPrivateKeyInput();
             this.invalidRsaText = snapshot;
             this.rsaValidationError = new ValidationInfo(keyError.getMessage(), input);
             setErrorInfoAll(List.of(this.rsaValidationError));
@@ -229,14 +227,15 @@ public class NewJwtDialog extends DialogWrapper {
         this.invalidRsaText = null;
         this.rsaValidationError = null;
         setErrorInfoAll(List.of());
-        accept(result.jwt(), result.signatureContext());
+        accept(result.jwt(), result.signatureContext(), result.rsaKeyText());
     }
 
-    private void accept(Jwt jwt, SignatureContext signatureContext) {
+    private void accept(Jwt jwt, SignatureContext signatureContext, RsaKeyText rsaKeyText) {
         super.doOKAction();
         if (getExitCode() == OK_EXIT_CODE) {
             this.acceptedSignatureContext = signatureContext;
             this.acceptedJwt = jwt;
+            this.acceptedRsaKeyText = rsaKeyText;
         }
     }
 
@@ -268,6 +267,13 @@ public class NewJwtDialog extends DialogWrapper {
             throw new NewJwtDialogNotAcceptedException();
         }
         return this.acceptedSignatureContext;
+    }
+
+    public RsaKeyText getRsaKeyText() throws NewJwtDialogNotAcceptedException {
+        if (this.acceptedRsaKeyText == null) {
+            throw new NewJwtDialogNotAcceptedException();
+        }
+        return this.acceptedRsaKeyText;
     }
 
     public boolean isAddingIat() {

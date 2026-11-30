@@ -1,6 +1,13 @@
 package com.github.novotnyr.idea.jwt.rs256;
 
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
+import com.auth0.jwt.interfaces.DecodedJWT;
+import com.github.novotnyr.idea.jwt.SignatureAlgorithm;
 import com.github.novotnyr.idea.jwt.SignatureContextException;
+import com.github.novotnyr.idea.jwt.SignatureVerificationContext;
+import com.github.novotnyr.idea.jwt.core.JwtFactory;
+import com.github.novotnyr.idea.jwt.validation.JwtSignatureValidator;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -60,15 +67,11 @@ public class RsaUtilsTest {
     }
 
     @Test
-    public void buildSignatureContextWithPrivateKeyOnly() {
-        RS256SignatureContext context = new RS256SignatureContext.Builder()
-                .withPrivateKey(PKCS8_PRIVATE_KEY)
-                .build();
+    public void parseSigningContextFromPrivateKeyOnly() {
+        RS256SignatureContext context = (RS256SignatureContext) RsaKeyParser.parseForSigning(PKCS8_PRIVATE_KEY);
 
-        assertNotNull(context.getPrivateKey());
-        assertNull(context.getPublicKey());
-        assertTrue(context.isEmpty());
-        assertEquals("", context.getPublicKeyString());
+        assertNotNull(context.privateKey());
+        assertFalse(context.isEmpty());
     }
 
     @Test
@@ -77,28 +80,77 @@ public class RsaUtilsTest {
     }
 
     @Test
-    public void malformedPrivateKeyIdentifiesThePrivateField() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(1024);
-        String publicKey = RsaUtils.toString((RSAPublicKey) generator.generateKeyPair().getPublic());
-
+    public void malformedPrivateKeyIdentifiesThePrivateField() {
         RsaKeyValidationException error = assertThrows(RsaKeyValidationException.class,
-                () -> RsaKeyParser.parse(publicKey, "malformed private key"));
+                () -> RsaKeyParser.parseForSigning("malformed private key"));
         assertEquals(RsaKeyValidationException.Field.PRIVATE, error.getField());
     }
 
     @Test
-    public void parserAcceptsLiteralNewlineEscapesInBothKeys() throws Exception {
+    public void verificationParserReportsMalformedPublicField() {
+        RsaKeyValidationException error = assertThrows(RsaKeyValidationException.class,
+                () -> RsaKeyParser.parseForVerification("malformed public key"));
+        assertEquals(RsaKeyValidationException.Field.PUBLIC, error.getField());
+    }
+
+    @Test
+    public void verificationParserAcceptsLiteralNewlineEscapes() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        RSAPublicKey publicKey = (RSAPublicKey) generator.generateKeyPair().getPublic();
+        String publicKeyText = RsaUtils.toString(publicKey).replace("\n", "\\n");
+
+        RS256SignatureVerificationContext context = (RS256SignatureVerificationContext)
+                RsaKeyParser.parseForVerification(publicKeyText);
+
+        assertEquals(publicKey, context.publicKey());
+    }
+
+    @Test
+    public void emptyVerificationPemProducesEmptyContext() {
+        SignatureVerificationContext context = RsaKeyParser.parseForVerification("");
+
+        assertTrue(context.isEmpty());
+    }
+
+    @Test
+    public void rsaSignatureVerifiesWithOnlyThePublicKey() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(1024);
         var pair = generator.generateKeyPair();
-        String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic()).replace("\n", "\\n");
+        String encodedJwt = JWT.create().sign(Algorithm.RSA256(null, (RSAPrivateKey) pair.getPrivate()));
+        DecodedJWT decodedJwt = JWT.decode(encodedJwt);
+        RS256SignatureVerificationContext context = new RS256SignatureVerificationContext(
+                (RSAPublicKey) pair.getPublic());
+
+        assertTrue(new JwtSignatureValidator().validate(decodedJwt, context).isEmpty());
+    }
+
+    @Test
+    public void signingParserAcceptsLiteralNewlineEscapesInPrivateKey() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        var pair = generator.generateKeyPair();
         String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate()).replace("\n", "\\n");
 
-        RS256SignatureContext context = RsaKeyParser.parse(publicKey, privateKey);
+        RS256SignatureContext context = (RS256SignatureContext) RsaKeyParser.parseForSigning(privateKey);
 
-        assertEquals(pair.getPublic(), context.getPublicKey());
-        assertEquals(pair.getPrivate(), context.getPrivateKey());
+        assertEquals(pair.getPrivate(), context.privateKey());
+    }
+
+    @Test
+    public void jwtSignedWithPrivateKeyOnlyVerifiesWithMatchingPublicKeyOnly() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        var pair = generator.generateKeyPair();
+        String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate());
+        String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic());
+
+        var jwt = JwtFactory.getInstance().newJwt(SignatureAlgorithm.RS256,
+                RsaKeyParser.parseForSigning(privateKey), false);
+
+        assertTrue(new JwtSignatureValidator().validate(jwt.getDecodedJwt(),
+                RsaKeyParser.parseForVerification(publicKey)).isEmpty());
     }
 
     private File writeToFile(String pem) throws IOException {

@@ -1,9 +1,9 @@
 package com.github.novotnyr.idea.jwt.rs256;
 
 import com.github.novotnyr.idea.jwt.SignatureContext;
+import com.github.novotnyr.idea.jwt.SignatureVerificationContext;
 import com.github.novotnyr.idea.jwt.core.UnsupportedSignatureContext;
 import com.github.novotnyr.idea.jwt.ui.DelegatingDocumentListener;
-import com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SecretPanel;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SignatureContextChangedListener;
 import com.intellij.openapi.Disposable;
@@ -20,8 +20,6 @@ import org.jspecify.annotations.NonNull;
 
 import javax.swing.JComponent;
 
-import static com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus.*;
-
 public class RS256Panel extends SecretPanel {
     public record KeyTextSnapshot(String publicKey, String privateKey, long publicStamp, long privateStamp) {
     }
@@ -32,7 +30,7 @@ public class RS256Panel extends SecretPanel {
 
     private DelegatingDocumentListener<SignatureContextChangedListener> documentListener;
 
-    public RS256Panel(Project project, SignatureContext initialSignatureContext) {
+    public RS256Panel(Project project) {
         // These EditorTextField constructors create PSI documents for paste preprocessing.
         this.publicKeyEditorTextField = new EditorTextField(project, FileTypes.PLAIN_TEXT);
         this.publicKeyEditorTextField.setOneLineMode(false);
@@ -45,10 +43,6 @@ public class RS256Panel extends SecretPanel {
         RsaKeyPastePreProcessor.mark(this.privateKeyEditorTextField.getDocument());
 
         this.root = createUI();
-
-        if (initialSignatureContext instanceof RS256SignatureContext) {
-            setSignatureContext(initialSignatureContext);
-        }
 
         this.publicKeyEditorTextField.setFont(EditorUtil.getEditorFont());
         this.privateKeyEditorTextField.setFont(EditorUtil.getEditorFont());
@@ -80,6 +74,15 @@ public class RS256Panel extends SecretPanel {
                 this.privateKeyEditorTextField.getDocument().getModificationStamp());
     }
 
+    public RsaKeyText getRsaKeyText() {
+        return new RsaKeyText(this.publicKeyEditorTextField.getText(), this.privateKeyEditorTextField.getText());
+    }
+
+    public void setRsaKeyText(RsaKeyText keyText) {
+        this.publicKeyEditorTextField.setText(keyText.publicKey());
+        this.privateKeyEditorTextField.setText(keyText.privateKey());
+    }
+
     public JComponent getPublicKeyInput() {
         return this.publicKeyEditorTextField;
     }
@@ -94,24 +97,23 @@ public class RS256Panel extends SecretPanel {
     }
 
     @Override
-    public JwtStatus getStatus() {
-        JwtStatus status = NONE;
-        if (hasText(this.publicKeyEditorTextField)) {
-            status = VALID;
-            if (hasText(this.privateKeyEditorTextField)) {
-                status = MUTABLE;
-            }
-        }
-        return status;
+    public boolean canSign() {
+        return !this.privateKeyEditorTextField.getText().isBlank();
+    }
+
+    @Override
+    public boolean canVerify() {
+        return !this.publicKeyEditorTextField.getText().isBlank();
     }
 
     @Override
     public SignatureContext getSignatureContext() {
-        return switch (getStatus()) {
-            case VALID, MUTABLE -> RsaKeyParser.parse(this.publicKeyEditorTextField.getText(),
-                    this.privateKeyEditorTextField.getText());
-            default -> SignatureContext.EMPTY;
-        };
+        return RsaKeyParser.parseForSigning(this.privateKeyEditorTextField.getText());
+    }
+
+    @Override
+    public SignatureVerificationContext getSignatureVerificationContext() {
+        return RsaKeyParser.parseForVerification(this.publicKeyEditorTextField.getText());
     }
 
     @Override
@@ -120,8 +122,7 @@ public class RS256Panel extends SecretPanel {
             throw new UnsupportedSignatureContext(signatureContext);
         }
         RS256SignatureContext ctx = (RS256SignatureContext) signatureContext;
-        this.publicKeyEditorTextField.setText(ctx.getPublicKeyString());
-        this.privateKeyEditorTextField.setText(ctx.getPrivateKeyString());
+        this.privateKeyEditorTextField.setText(RsaUtils.toString(ctx.privateKey()));
     }
 
     @Override

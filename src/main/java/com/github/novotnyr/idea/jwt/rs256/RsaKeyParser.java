@@ -1,9 +1,8 @@
 package com.github.novotnyr.idea.jwt.rs256;
 
 import com.github.novotnyr.idea.jwt.SignatureContextException;
-
-import java.security.interfaces.RSAPrivateKey;
-import java.security.interfaces.RSAPublicKey;
+import com.github.novotnyr.idea.jwt.SignatureContext;
+import com.github.novotnyr.idea.jwt.SignatureVerificationContext;
 
 import static com.github.novotnyr.idea.jwt.rs256.RsaKeyValidationException.Field.PRIVATE;
 import static com.github.novotnyr.idea.jwt.rs256.RsaKeyValidationException.Field.PUBLIC;
@@ -13,27 +12,35 @@ public final class RsaKeyParser {
     }
 
     /**
-     * Parses the two RSA fields independently, including literal newline escapes from pasted keys.
+     * Parses only the public key field, including literal newline escapes from pasted keys.
      *
-     * @throws RsaKeyValidationException if either field contains an invalid key; the exception identifies the field
+     * @throws RsaKeyValidationException if the field contains an invalid key
      */
-    public static RS256SignatureContext parse(String publicKeyText, String privateKeyText) {
-        RSAPublicKey publicKey = null;
-        RSAPrivateKey privateKey = null;
-        if (publicKeyText != null && !publicKeyText.isEmpty()) {
-            try {
-                publicKey = RsaUtils.getPublicKey(RsaUtils.sanitizeWhitespace(publicKeyText));
-            } catch (SignatureContextException e) {
-                throw new RsaKeyValidationException(PUBLIC, e);
-            }
+    public static SignatureVerificationContext parseForVerification(String publicKeyText) {
+        if (publicKeyText == null || publicKeyText.isEmpty()) {
+            return SignatureVerificationContext.EMPTY;
         }
-        if (privateKeyText != null && !privateKeyText.isEmpty()) {
-            try {
-                privateKey = RsaUtils.getPrivateKey(RsaUtils.sanitizeWhitespace(privateKeyText));
-            } catch (SignatureContextException e) {
-                throw new RsaKeyValidationException(PRIVATE, e);
-            }
+        try {
+            return new RS256SignatureVerificationContext(
+                    RsaUtils.getPublicKey(RsaUtils.sanitizeWhitespace(publicKeyText)));
+        } catch (SignatureContextException e) {
+            throw new RsaKeyValidationException(PUBLIC, e);
         }
-        return RS256SignatureContext.fromKeys(publicKey, privateKey);
+    }
+
+    /**
+     * Parses only the private key field, including literal newline escapes from pasted keys.
+     *
+     * @throws RsaKeyValidationException if the field contains an invalid key
+     */
+    public static SignatureContext parseForSigning(String privateKeyText) {
+        if (privateKeyText == null || privateKeyText.isEmpty()) {
+            return SignatureContext.EMPTY;
+        }
+        try {
+            return new RS256SignatureContext(RsaUtils.getPrivateKey(RsaUtils.sanitizeWhitespace(privateKeyText)));
+        } catch (SignatureContextException e) {
+            throw new RsaKeyValidationException(PRIVATE, e);
+        }
     }
 }

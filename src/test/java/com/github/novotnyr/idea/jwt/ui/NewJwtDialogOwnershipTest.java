@@ -10,6 +10,7 @@ import com.github.novotnyr.idea.jwt.hs384.HS384Panel;
 import com.github.novotnyr.idea.jwt.hs384.HS384SignatureContext;
 import com.github.novotnyr.idea.jwt.rs256.RS256Panel;
 import com.github.novotnyr.idea.jwt.rs256.RS256SignatureContext;
+import com.github.novotnyr.idea.jwt.rs256.RsaKeyText;
 import com.github.novotnyr.idea.jwt.rs256.RsaUtils;
 import com.github.novotnyr.idea.jwt.ui.preferences.PluginPreferences;
 import com.intellij.openapi.project.Project;
@@ -225,8 +226,10 @@ public class NewJwtDialogOwnershipTest extends LightPlatformTestCase {
                 assertTrue(dialog.isDisposed());
                 assertEquals(SignatureAlgorithm.RS256, dialog.getJwt().getAlgorithm());
                 RS256SignatureContext accepted = (RS256SignatureContext) dialog.getSignatureContext();
-                assertEquals(pair.getPublic(), accepted.getPublicKey());
-                assertEquals(pair.getPrivate(), accepted.getPrivateKey());
+                RsaKeyText acceptedText = dialog.getRsaKeyText();
+                assertEquals(pair.getPrivate(), accepted.privateKey());
+                assertEquals(publicKey, acceptedText.publicKey());
+                assertEquals(privateKey, acceptedText.privateKey());
             } finally {
                 if (!dialog.isDisposed()) {
                     dialog.doCancelAction();
@@ -240,34 +243,33 @@ public class NewJwtDialogOwnershipTest extends LightPlatformTestCase {
         }
     }
 
-    public void testMalformedRsaPublicKeyStaysOpenAndCanBeCorrected() throws Exception {
+    public void testMalformedRsaPublicKeyDoesNotBlockAcceptance() throws Exception {
+        assertPublicDraftDoesNotBlockAcceptance("not a public key");
+    }
+
+    public void testBlankRsaPublicKeyDoesNotBlockAcceptance() throws Exception {
+        assertPublicDraftDoesNotBlockAcceptance("");
+    }
+
+    private void assertPublicDraftDoesNotBlockAcceptance(String publicDraft) throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(1024);
         KeyPair pair = generator.generateKeyPair();
-        String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic());
         String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate());
         ManualExecutor executor = new ManualExecutor();
         TestDialog dialog = new TestDialog(getProject(), executor);
         try {
             selectRsaWithDefaults(dialog, executor);
             List<EditorTextField> fields = findComponents(dialog.center(), EditorTextField.class);
-            fields.get(0).setText("not a public key");
+            fields.get(0).setText(publicDraft);
             fields.get(1).setText(privateKey);
 
             dialog.accept();
             executor.runNext();
             UIUtil.dispatchAllInvocationEvents();
-            ValidationInfo error = dialog.validationInfo();
-            assertNotNull(error);
-            assertSame(fields.getFirst(), error.component);
-            assertFalse(dialog.isDisposed());
-
-            fields.getFirst().setText(publicKey);
-            dialog.accept();
-            executor.runNext();
-            UIUtil.dispatchAllInvocationEvents();
             assertTrue(dialog.isDisposed());
             assertEquals(SignatureAlgorithm.RS256, dialog.getJwt().getAlgorithm());
+            assertEquals(publicDraft, dialog.getRsaKeyText().publicKey());
         } finally {
             if (!dialog.isDisposed()) {
                 dialog.doCancelAction();

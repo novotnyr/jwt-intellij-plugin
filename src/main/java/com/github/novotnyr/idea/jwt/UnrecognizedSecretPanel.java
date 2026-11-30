@@ -1,6 +1,5 @@
 package com.github.novotnyr.idea.jwt;
 
-import com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SecretPanel;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SignatureContextChangedListener;
 import org.jspecify.annotations.NonNull;
@@ -10,8 +9,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
-
-import static com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus.NONE;
 
 public class UnrecognizedSecretPanel extends SecretPanel {
     private final JPanel root = new JPanel(new BorderLayout());
@@ -35,13 +32,23 @@ public class UnrecognizedSecretPanel extends SecretPanel {
     }
 
     @Override
-    public JwtStatus getStatus() {
-        return NONE;
+    public boolean canSign() {
+        return false;
+    }
+
+    @Override
+    public boolean canVerify() {
+        return false;
     }
 
     @Override
     public SignatureContext getSignatureContext() {
         return SignatureContext.EMPTY;
+    }
+
+    @Override
+    public SignatureVerificationContext getSignatureVerificationContext() {
+        return SignatureVerificationContext.EMPTY;
     }
 
     @Override

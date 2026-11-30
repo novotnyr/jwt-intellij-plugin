@@ -1,6 +1,5 @@
 package com.github.novotnyr.idea.jwt.rs256;
 
-import com.github.novotnyr.idea.jwt.SignatureContext;
 import com.intellij.codeInsight.editorActions.CopyPastePreProcessor;
 import com.intellij.codeInsight.editorActions.PasteHandler;
 import com.intellij.openapi.actionSystem.DataContext;
@@ -29,7 +28,7 @@ public class RsaKeyPastePreProcessorTest extends LightPlatformTestCase {
 
         EditorActionManager actionManager = EditorActionManager.getInstance();
         EditorActionHandler originalHandler = actionManager.getActionHandler(IdeActions.ACTION_EDITOR_PASTE);
-        RS256Panel panel = new RS256Panel(getProject(), SignatureContext.EMPTY);
+        RS256Panel panel = new RS256Panel(getProject());
         try {
             assertSame(originalHandler, actionManager.getActionHandler(IdeActions.ACTION_EDITOR_PASTE));
 

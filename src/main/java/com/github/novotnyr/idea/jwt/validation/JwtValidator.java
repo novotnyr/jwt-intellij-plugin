@@ -2,7 +2,7 @@ package com.github.novotnyr.idea.jwt.validation;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.interfaces.DecodedJWT;
-import com.github.novotnyr.idea.jwt.SignatureContext;
+import com.github.novotnyr.idea.jwt.SignatureVerificationContext;
 import com.github.novotnyr.idea.jwt.core.Jwt;
 import com.github.novotnyr.idea.jwt.core.JwtDecoder;
 
@@ -26,8 +26,8 @@ public class JwtValidator {
         return new JwtErrors(this.claimsValidator.validate(jwt.getDecodedJwt()), null);
     }
 
-    public JwtErrors validate(Jwt jwt, SignatureContext signatureContext) {
-        return validate(jwt.getDecodedJwt(), signatureContext);
+    public JwtErrors validate(Jwt jwt, SignatureVerificationContext verificationContext) {
+        return validate(jwt.getDecodedJwt(), verificationContext);
     }
 
     /**
@@ -38,9 +38,9 @@ public class JwtValidator {
      * Use {@link Jwt#Jwt(String)} or {@link JwtDecoder#decode(String)} to retain
      * the precision of the original JSON numbers.
      */
-    public JwtErrors validate(DecodedJWT jwt, SignatureContext signatureContext) {
+    public JwtErrors validate(DecodedJWT jwt, SignatureVerificationContext verificationContext) {
         List<ClaimError> claimErrors = this.claimsValidator.validate(jwt);
-        SignatureError signatureError = this.signatureValidator.validate(jwt, signatureContext).orElse(null);
+        SignatureError signatureError = this.signatureValidator.validate(jwt, verificationContext).orElse(null);
         return new JwtErrors(claimErrors, signatureError);
     }
 }

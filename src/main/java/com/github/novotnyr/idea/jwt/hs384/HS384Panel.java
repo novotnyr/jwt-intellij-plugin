@@ -1,9 +1,9 @@
 package com.github.novotnyr.idea.jwt.hs384;
 
 import com.github.novotnyr.idea.jwt.SignatureContext;
+import com.github.novotnyr.idea.jwt.SignatureVerificationContext;
 import com.github.novotnyr.idea.jwt.core.UnsupportedSignatureContext;
 import com.github.novotnyr.idea.jwt.ui.SecretPanelDelegatingDocumentAdapter;
-import com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SecretPanel;
 import com.github.novotnyr.idea.jwt.ui.secretpanel.SignatureContextChangedListener;
 import org.jspecify.annotations.NonNull;
@@ -11,9 +11,6 @@ import org.jspecify.annotations.NonNull;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
-
-import static com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus.MUTABLE;
-import static com.github.novotnyr.idea.jwt.ui.secretpanel.JwtStatus.NONE;
 
 public class HS384Panel extends SecretPanel {
     private JPanel root;
@@ -39,6 +36,11 @@ public class HS384Panel extends SecretPanel {
     }
 
     @Override
+    public SignatureVerificationContext getSignatureVerificationContext() {
+        return new HS384SignatureVerificationContext(getSecret());
+    }
+
+    @Override
     public void setSignatureContext(@NonNull SignatureContext signatureContext) {
         if (!(signatureContext instanceof HS384SignatureContext)) {
             throw new UnsupportedSignatureContext(signatureContext);
@@ -48,9 +50,13 @@ public class HS384Panel extends SecretPanel {
     }
 
     @Override
-    public JwtStatus getStatus() {
-        boolean hasSecret = getSecret() != null && !getSecret().isEmpty();
-        return hasSecret ? MUTABLE : NONE;
+    public boolean canSign() {
+        return getSecret() != null && !getSecret().isEmpty();
+    }
+
+    @Override
+    public boolean canVerify() {
+        return canSign();
     }
 
     @Override

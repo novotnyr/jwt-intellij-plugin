@@ -10,7 +10,9 @@ import com.github.novotnyr.idea.jwt.hs256.HS256SignatureContext;
 import com.github.novotnyr.idea.jwt.hs384.HS384Panel;
 import com.github.novotnyr.idea.jwt.rs256.RS256Panel;
 import com.github.novotnyr.idea.jwt.rs256.RS256SignatureContext;
+import com.github.novotnyr.idea.jwt.rs256.RsaKeyText;
 import com.github.novotnyr.idea.jwt.rs256.RsaUtils;
+import com.github.novotnyr.idea.jwt.ui.IdePreferenceRsaKeyTextProvider;
 import com.github.novotnyr.idea.jwt.ui.preferences.PluginPreferences;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
@@ -213,7 +215,7 @@ public class SecretPanelOwnershipTest extends LightPlatformTestCase {
     }
 
     public void testRsaListenerReplacementAndRemovalAreIdempotent() throws Exception {
-        RS256Panel panel = new RS256Panel(getProject(), SignatureContext.EMPTY);
+        RS256Panel panel = new RS256Panel(getProject());
         try {
             AtomicInteger notifications = new AtomicInteger();
             panel.setSignatureContextChangedListener(notifications::incrementAndGet);
@@ -232,6 +234,42 @@ public class SecretPanelOwnershipTest extends LightPlatformTestCase {
             assertEquals(1, notifications.get());
         } finally {
             Disposer.dispose(panel);
+        }
+    }
+
+    public void testRsaPreferenceFilesLoadIndependently() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        var pair = generator.generateKeyPair();
+        String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic());
+        String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate());
+        Path publicFile = Files.createTempFile("jwt-public-", ".pem");
+        Path privateFile = Files.createTempFile("jwt-private-", ".pem");
+        Path missingFile = Files.createTempFile("jwt-missing-", ".pem");
+        Files.writeString(publicFile, publicKey);
+        Files.writeString(privateFile, privateKey);
+        Files.delete(missingFile);
+
+        PluginPreferences preferences = PluginPreferences.getInstance(getProject());
+        String previousPublic = preferences.getRs256PublicKeyFile();
+        String previousPrivate = preferences.getRs256PrivateKeyFile();
+        try {
+            preferences.setRs256PublicKeyFile(publicFile.toString());
+            preferences.setRs256PrivateKeyFile(missingFile.toString());
+            RsaKeyText publicOnly = new IdePreferenceRsaKeyTextProvider(getProject()).load();
+            assertEquals(publicKey, publicOnly.publicKey());
+            assertEquals("", publicOnly.privateKey());
+
+            preferences.setRs256PublicKeyFile(missingFile.toString());
+            preferences.setRs256PrivateKeyFile(privateFile.toString());
+            RsaKeyText privateOnly = new IdePreferenceRsaKeyTextProvider(getProject()).load();
+            assertEquals("", privateOnly.publicKey());
+            assertEquals(privateKey, privateOnly.privateKey());
+        } finally {
+            preferences.setRs256PublicKeyFile(previousPublic);
+            preferences.setRs256PrivateKeyFile(previousPrivate);
+            Files.deleteIfExists(publicFile);
+            Files.deleteIfExists(privateFile);
         }
     }
 
@@ -343,20 +381,19 @@ public class SecretPanelOwnershipTest extends LightPlatformTestCase {
         }
     }
 
-    public void testRsaClaimMutationSignsWithThePanelKeys() throws Exception {
+    public void testRsaClaimMutationSignsWithPrivateKeyWhenPublicDraftIsMalformed() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(1024);
         var pair = generator.generateKeyPair();
-        RS256SignatureContext context = new RS256SignatureContext.Builder()
-                .withPublicKey(RsaUtils.toString((RSAPublicKey) pair.getPublic()))
-                .withPrivateKey(RsaUtils.toString((RSAPrivateKey) pair.getPrivate()))
-                .build();
+        RS256SignatureContext context = new RS256SignatureContext((RSAPrivateKey) pair.getPrivate());
         Jwt original = JwtFactory.getInstance().newJwt(SignatureAlgorithm.RS256, context, false);
 
         JwtPanel panel = new JwtPanel(getProject(), new ManualExecutor());
         try {
             panel.setJwt(original);
             panel.setSignatureContext(context);
+            RS256Panel rsaPanel = (RS256Panel) panel.getSecretPanel();
+            ((EditorTextField) rsaPanel.getPublicKeyInput()).setText("malformed public key draft");
             AtomicReference<Jwt> updated = new AtomicReference<>();
             panel.addJwtListener(event -> updated.set((Jwt) event.getNewValue()));
 
@@ -366,6 +403,29 @@ public class SecretPanelOwnershipTest extends LightPlatformTestCase {
             assertEquals("alice", JWT.decode(updated.get().toString()).getClaim("subject").asString());
             Algorithm.RSA256((RSAPublicKey) pair.getPublic(), (RSAPrivateKey) pair.getPrivate())
                     .verify(JWT.decode(updated.get().toString()));
+        } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testRsaSigningFailureDoesNotPublishAnUpdatedToken() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        var pair = generator.generateKeyPair();
+        RS256SignatureContext context = new RS256SignatureContext((RSAPrivateKey) pair.getPrivate());
+        Jwt original = JwtFactory.getInstance().newJwt(SignatureAlgorithm.RS256, context, false);
+
+        JwtPanel panel = new JwtPanel(getProject(), new ManualExecutor());
+        try {
+            panel.setJwt(original);
+            RS256Panel rsaPanel = (RS256Panel) panel.getSecretPanel();
+            ((EditorTextField) rsaPanel.getPrivateKeyInput()).setText("malformed private key draft");
+            AtomicInteger tokenUpdates = new AtomicInteger();
+            panel.addJwtListener(event -> tokenUpdates.incrementAndGet());
+
+            panel.updateClaim(new StringClaim("subject", "alice"), null);
+
+            assertEquals(0, tokenUpdates.get());
         } finally {
             Disposer.dispose(panel);
         }

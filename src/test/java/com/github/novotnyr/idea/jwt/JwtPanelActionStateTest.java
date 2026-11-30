@@ -117,11 +117,7 @@ public class JwtPanelActionStateTest extends LightPlatformTestCase {
         generator.initialize(1024);
         var pair = generator.generateKeyPair();
         String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic());
-        String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate());
-        RS256SignatureContext signingContext = new RS256SignatureContext.Builder()
-                .withPublicKey(publicKey)
-                .withPrivateKey(privateKey)
-                .build();
+        RS256SignatureContext signingContext = new RS256SignatureContext((RSAPrivateKey) pair.getPrivate());
         Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.RS256, signingContext, false);
 
         JwtPanel panel = new JwtPanel(getProject());
@@ -142,6 +138,41 @@ public class JwtPanelActionStateTest extends LightPlatformTestCase {
 
             assertEquals("Signature verified", signatureMessage.getText());
         } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testRs256SigningAndVerificationToolbarStatesAreIndependent() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        var pair = generator.generateKeyPair();
+        String publicKey = RsaUtils.toString((RSAPublicKey) pair.getPublic());
+        String privateKey = RsaUtils.toString((RSAPrivateKey) pair.getPrivate());
+        Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.RS256,
+                new RS256SignatureContext((RSAPrivateKey) pair.getPrivate()), false);
+
+        JwtPanel panel = new JwtPanel(getProject());
+        panel.getRootPanel().addNotify();
+        try {
+            panel.setJwt(new Jwt(signed.toString()));
+            RS256Panel rsaPanel = (RS256Panel) panel.getSecretPanel();
+            AnActionButton addClaim = ToolbarDecorator.findAddButton(panel.getRootPanel());
+            JButton verifySignature = findVerifySignatureButton(panel.getVerificationToolbarComponent());
+            assertNotNull(addClaim);
+            assertNotNull(verifySignature);
+            assertFalse(isEnabled(addClaim));
+            assertFalse(verifySignature.isEnabled());
+
+            ((EditorTextField) rsaPanel.getPrivateKeyInput()).setText(privateKey);
+            assertTrue(isEnabled(addClaim));
+            assertFalse(verifySignature.isEnabled());
+
+            ((EditorTextField) rsaPanel.getPrivateKeyInput()).setText("");
+            ((EditorTextField) rsaPanel.getPublicKeyInput()).setText(publicKey);
+            assertFalse(isEnabled(addClaim));
+            assertTrue(verifySignature.isEnabled());
+        } finally {
+            panel.getRootPanel().removeNotify();
             Disposer.dispose(panel);
         }
     }
@@ -179,7 +210,7 @@ public class JwtPanelActionStateTest extends LightPlatformTestCase {
 
             panel.setJwt(new Jwt("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2ln"));
             assertEquals("RS256", tabs.getTitleAt(2));
-            assertEquals("Read-only: Enter the RSA public and private keys in the RS256 tab to edit claims.",
+            assertEquals("Read-only: Enter the RSA private key in the RS256 tab to edit claims.",
                     panel.getClaimViewOnlyReason());
 
             panel.setJwt(new Jwt("eyJhbGciOiJ1bmtub3duIn0.eyJzdWIiOiJhbGljZSJ9.c2ln"));

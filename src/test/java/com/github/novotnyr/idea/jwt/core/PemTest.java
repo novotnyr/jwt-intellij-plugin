@@ -1,6 +1,7 @@
 package com.github.novotnyr.idea.jwt.core;
 
 import com.github.novotnyr.idea.jwt.rs256.RS256SignatureContext;
+import com.github.novotnyr.idea.jwt.rs256.RsaKeyParser;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.junit.Assert;
 import org.junit.Test;
@@ -11,16 +12,6 @@ import java.io.StringWriter;
 public class PemTest {
     @Test
     public void testWritePem() throws IOException {
-        String pub = """
-                -----BEGIN PUBLIC KEY-----
-                MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnzyis1ZjfNB0bBgKFMSv
-                vkTtwlvBsaJq7S5wA+kzeVOVpVWwkWdVha4s38XM/pa/yr47av7+z3VTmvDRyAHc
-                aT92whREFpLv9cj5lTeJSibyr/Mrm/YtjCZVWgaOYIhwrXwKLqPr/11inWsAkfIy
-                tvHWTxZYEcXLgAXFuUuaS3uF9gEiNQwzGTU1v0FqkqTBr4B8nW3HCN47XUu0t8Y0
-                e+lf4s4OxQawWD79J9/5d3Ry0vbV3Am1FtGJiJvOwRsIfVChDpYStTcHTCMqtvWb
-                V6L11BWkpzGXSW4Hv43qa+GSYOD2QU68Mb59oSk2OB+BtOLpJofmbGEGgvmwyCI9
-                MwIDAQAB
-                -----END PUBLIC KEY-----""";
         String priv = """
                 -----BEGIN RSA PRIVATE KEY-----
                 MIIEogIBAAKCAQEAnzyis1ZjfNB0bBgKFMSvvkTtwlvBsaJq7S5wA+kzeVOVpVWw
@@ -51,14 +42,11 @@ public class PemTest {
                 -----END RSA PRIVATE KEY-----
                 """;
 
-        RS256SignatureContext context = new RS256SignatureContext.Builder()
-                .withPrivateKey(priv)
-                .withPublicKey(pub)
-                .build();
+        RS256SignatureContext context = (RS256SignatureContext) RsaKeyParser.parseForSigning(priv);
 
         StringWriter out = new StringWriter();
         JcaPEMWriter pemWriter = new JcaPEMWriter(out);
-        pemWriter.writeObject(context.getPrivateKey());
+        pemWriter.writeObject(context.privateKey());
         pemWriter.flush();
 
         Assert.assertEquals(priv, out.toString());
