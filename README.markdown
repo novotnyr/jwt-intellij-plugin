@@ -16,7 +16,7 @@ The plugin checks the optional `exp` and `nbf` time limits as soon as a token is
 
 ### Create and edit JWTs
 
-Use **New JWT** to create an HS256, HS384, or RS256 token, with an optional `iat` claim. With a signing secret or RSA key pair available, use the payload table controls to add, edit, or remove claims. The plugin re-signs the token after each change and provides editors for strings, numbers, booleans, timestamps, and raw JSON.
+Use **New JWT** to create an HS256, HS384, or RS256 token, with an optional `iat` claim. To sign a new token or re-sign it after adding, editing, or removing claims, provide a shared secret for HS256 or HS384, or an RSA private key for RS256. The RSA public key is used only for signature verification. The payload table provides editors for strings, numbers, booleans, timestamps, and raw JSON.
 
 ### Work with timestamps
 
@@ -41,7 +41,7 @@ Copy the whole payload as formatted JSON, or open it in a JSON scratch file form
 
 ### Configure RS256 keys
 
-In **Settings/Preferences → Tools → JWT**, choose PEM files for default RS256 public and private keys. The plugin validates the files before saving and uses them to prefill the RS256 key fields. You can also paste keys directly, including text with escaped newlines (`\n`).
+In **Settings/Preferences → Tools → JWT**, you can configure default RS256 PEM files independently: a private key for signing and a public key for verification. Either path can be left blank. The plugin validates the files before saving and uses them to prefill the RS256 key fields. You can also paste keys directly, including text with escaped newlines (`\n`).
 
 ## Install
 
@@ -53,7 +53,7 @@ For a local ZIP, download it from [GitHub Releases](https://github.com/novotnyr/
 
 1. Open **View → Tool Windows → JWT** and paste a token into the text area.
 2. Select the tab named for the token's algorithm (for example, **HS256** or **RS256**) and enter the matching secret or public key, then select **Verify Signature** in the top toolbar to check its signature. The button stays visible beside the toolbar actions; when disabled, its tooltip and accessible description explain what is needed. The signature result appears above the tabs, while time claims are checked automatically.
-3. To edit and re-sign a token, provide its signing secret or RS256 key pair and use the controls above the payload table. Use **New JWT** to create a token from scratch.
+3. To edit and re-sign a token, provide the shared secret for HS256 or HS384, or only the private key for RS256, and use the controls above the payload table. Use **New JWT** to create a token from scratch with the same signing requirements.
 
 ## Screenshots
 
