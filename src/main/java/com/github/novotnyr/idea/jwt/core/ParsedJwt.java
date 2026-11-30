@@ -6,6 +6,7 @@ import com.auth0.jwt.exceptions.JWTDecodeException;
 import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -13,7 +14,6 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Exposes unmodified claims and preserves the encoded segments used to verify the signature.
@@ -26,7 +26,7 @@ import java.util.Optional;
  * the plugin display the original value and report a claim error.
  */
 record ParsedJwt(String token, String encodedHeader, String encodedPayload, String signature,
-                 ObjectNode header, ObjectNode payload, Optional<JwtFormatIssue> signatureFormatIssue) implements DecodedJWT {
+                 ObjectNode header, ObjectNode payload, @Nullable JwtFormatIssue signatureFormatIssue) implements DecodedJWT {
     @Override
     public String getToken() {
         return this.token;

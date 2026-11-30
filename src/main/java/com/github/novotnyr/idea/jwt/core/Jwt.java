@@ -129,7 +129,7 @@ public class Jwt {
     }
 
     public Optional<JwtFormatIssue> getSignatureFormatIssue() {
-        return this.parsedJwt == null ? Optional.empty() : this.parsedJwt.signatureFormatIssue();
+        return Optional.ofNullable(this.parsedJwt == null ? null : this.parsedJwt.signatureFormatIssue());
     }
 
     @Override

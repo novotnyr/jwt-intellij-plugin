@@ -156,7 +156,7 @@ public class JwtDecoderTest {
                 JwtFormatIssue.Segment.PAYLOAD, JwtFormatIssue.Reason.INVALID_BASE64URL);
 
         JwtFormatIssue signatureIssue = this.decoder.parse(header + "." + payload + "." + encode(new byte[32]) + "=")
-                .signatureFormatIssue().orElseThrow();
+                .signatureFormatIssue();
         assertEquals(JwtFormatIssue.Segment.SIGNATURE, signatureIssue.segment());
         assertEquals(JwtFormatIssue.Reason.INVALID_BASE64URL, signatureIssue.reason());
     }
@@ -184,20 +184,20 @@ public class JwtDecoderTest {
         String header384 = encode("{\"alg\":\"HS384\"}");
         String payload = encode("{}");
 
-        JwtFormatIssue missing = this.decoder.parse(header256 + "." + payload + ".").signatureFormatIssue().orElseThrow();
+        JwtFormatIssue missing = this.decoder.parse(header256 + "." + payload + ".").signatureFormatIssue();
         assertEquals(JwtFormatIssue.Reason.MISSING_SIGNATURE, missing.reason());
         JwtFormatIssue short256 = this.decoder.parse(header256 + "." + payload + "." + encode(new byte[31]))
-                .signatureFormatIssue().orElseThrow();
+                .signatureFormatIssue();
         assertEquals(JwtFormatIssue.Reason.INVALID_SIGNATURE_LENGTH, short256.reason());
         assertEquals(32, short256.expectedSignatureLength());
         JwtFormatIssue short384 = this.decoder.parse(header384 + "." + payload + "." + encode(new byte[47]))
-                .signatureFormatIssue().orElseThrow();
+                .signatureFormatIssue();
         assertEquals(48, short384.expectedSignatureLength());
 
-        assertTrue(this.decoder.parse(header256 + "." + payload + "." + encode(new byte[32]))
-                .signatureFormatIssue().isEmpty());
-        assertTrue(this.decoder.parse(header384 + "." + payload + "." + encode(new byte[48]))
-                .signatureFormatIssue().isEmpty());
+        assertNull(this.decoder.parse(header256 + "." + payload + "." + encode(new byte[32]))
+                .signatureFormatIssue());
+        assertNull(this.decoder.parse(header384 + "." + payload + "." + encode(new byte[48]))
+                .signatureFormatIssue());
     }
 
     @Test
@@ -205,11 +205,11 @@ public class JwtDecoderTest {
         String payload = encode("{}");
         ParsedJwt none = this.decoder.parse(encode("{\"alg\":\"none\"}") + "." + payload + ".");
         assertEquals("none", none.getAlgorithm());
-        assertTrue(none.signatureFormatIssue().isEmpty());
+        assertNull(none.signatureFormatIssue());
 
         ParsedJwt unsupported = this.decoder.parse(encode("{\"alg\":\"PS256\"}") + "." + payload + "." + encode(new byte[]{1, 2}));
         assertEquals("PS256", unsupported.getAlgorithm());
-        assertTrue(unsupported.signatureFormatIssue().isEmpty());
+        assertNull(unsupported.signatureFormatIssue());
     }
 
     @Test
@@ -224,8 +224,7 @@ public class JwtDecoderTest {
         assertEquals(encodedHeader, parsed.getHeader());
         assertEquals(encodedPayload, parsed.getPayload());
         assertEquals(new BigInteger("9007199254740993"), parsed.payload().get("large").bigIntegerValue());
-        assertEquals(JwtFormatIssue.Reason.INVALID_BASE64URL,
-                parsed.signatureFormatIssue().orElseThrow().reason());
+        assertEquals(JwtFormatIssue.Reason.INVALID_BASE64URL, parsed.signatureFormatIssue().reason());
     }
 
     private void assertFormatError(String token, JwtFormatIssue.Segment segment, JwtFormatIssue.Reason reason) {

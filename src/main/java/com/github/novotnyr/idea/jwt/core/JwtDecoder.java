@@ -6,10 +6,10 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.novotnyr.idea.jwt.SignatureAlgorithm;
-import com.github.novotnyr.idea.jwt.SignatureContext;
 import com.github.novotnyr.idea.jwt.validation.JwtClaimsValidator;
 import com.github.novotnyr.idea.jwt.validation.JwtErrors;
 import com.github.novotnyr.idea.jwt.validation.JwtValidator;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -17,7 +17,6 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Base64;
-import java.util.Optional;
 
 import static com.github.novotnyr.idea.jwt.core.JwtJson.MAPPER;
 
@@ -39,7 +38,7 @@ public final class JwtDecoder {
     /**
      * Decodes the JWT and checks its timestamp claims using this decoder's clock.
      * Pass {@link JsonWebToken#decodedJwt()} and a signature context to
-     * {@link JwtValidator#validate(DecodedJWT, SignatureContext)} to verify the signature
+     * {@link JwtValidator#validate(DecodedJWT, com.github.novotnyr.idea.jwt.SignatureVerificationContext)} to verify the signature
      * and reevaluate timestamp claims using the validator's clock.
      *
      * @param token the compact JWT
@@ -65,8 +64,7 @@ public final class JwtDecoder {
         ObjectNode header = parseObject(parts[0], JwtFormatIssue.Segment.HEADER);
         ObjectNode payload = parsePayload(parts[1]);
         JwtFormatIssue signatureFormatIssue = parseSignatureIssue(parts[2], header.path("alg").asText(null));
-        return new ParsedJwt(token, parts[0], parts[1], parts[2], header, payload,
-                Optional.ofNullable(signatureFormatIssue));
+        return new ParsedJwt(token, parts[0], parts[1], parts[2], header, payload, signatureFormatIssue);
     }
 
     /** Parses a Base64URL payload segment as JSON with full numeric precision. */
@@ -94,7 +92,7 @@ public final class JwtDecoder {
         }
     }
 
-    private JwtFormatIssue parseSignatureIssue(String signature, String algorithm) {
+    private @Nullable JwtFormatIssue parseSignatureIssue(String signature, String algorithm) {
         if (signature.isEmpty()) {
             return algorithm != null && !"none".equals(algorithm)
                     ? new JwtFormatIssue(JwtFormatIssue.Segment.SIGNATURE, JwtFormatIssue.Reason.MISSING_SIGNATURE)
