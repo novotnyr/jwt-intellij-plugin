@@ -192,7 +192,7 @@ public class JwtValidatorTest {
                 new HS256SignatureVerificationContext("wrong secret"));
         assertTrue(errors.claimErrors().isEmpty());
         assertTrue(errors.hasSignatureError());
-        assertEquals("Signature verification failed", errors.signatureError().message());
+        assertEquals("Signature doesn’t match this token and key", errors.signatureError().message());
     }
 
     @Test
@@ -280,7 +280,7 @@ public class JwtValidatorTest {
 
         assertEquals(List.of("exp"), errors.claimErrors().stream().map(ClaimError::getClaim).toList());
         assertTrue(errors.hasSignatureError());
-        assertEquals("Signature verification failed", errors.signatureError().message());
+        assertEquals("Signature doesn’t match this token and key", errors.signatureError().message());
     }
 
     @Test
@@ -294,7 +294,7 @@ public class JwtValidatorTest {
                 new HS256SignatureVerificationContext(SIGNING_SECRET));
 
         assertEquals(List.of("exp"), invalid.claimErrors().stream().map(ClaimError::getClaim).toList());
-        assertEquals("Signature verification failed", invalid.signatureError().message());
+        assertEquals("Signature doesn’t match this token and key", invalid.signatureError().message());
         assertTrue(claimsOnly.claimErrors().isEmpty());
         assertFalse(claimsOnly.hasSignatureError());
         assertTrue(valid.claimErrors().isEmpty());

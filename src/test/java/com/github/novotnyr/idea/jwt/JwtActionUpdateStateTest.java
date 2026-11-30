@@ -3,6 +3,7 @@ package com.github.novotnyr.idea.jwt;
 import com.github.novotnyr.idea.jwt.action.CreateScratchFileAction;
 import com.github.novotnyr.idea.jwt.core.Jwt;
 import com.github.novotnyr.idea.jwt.core.JwtFactory;
+import com.github.novotnyr.idea.jwt.core.JwtFormatIssue;
 import com.github.novotnyr.idea.jwt.core.StringClaim;
 import com.github.novotnyr.idea.jwt.hs256.HS256SignatureContext;
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI;
@@ -29,6 +30,8 @@ import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.util.ArrayList;
+import java.util.List;
 
 public class JwtActionUpdateStateTest extends LightPlatformTestCase {
     public void testVerifySignatureStaysVisibleAtTrailingEdgeOfToolbar() {
@@ -144,6 +147,127 @@ public class JwtActionUpdateStateTest extends LightPlatformTestCase {
             assertFalse(SwingUtilities.isDescendingFrom(secretField, tabs.getComponentAt(2)));
         } finally {
             Disposer.dispose(explorer);
+        }
+    }
+
+    public void testEditorImmediatelyTracksReadableAndUnreadableJwtState() {
+        ManualFormatFeedbackScheduler scheduler = new ManualFormatFeedbackScheduler();
+        JwtExplorer explorer = new JwtExplorer(getProject(), scheduler);
+        try {
+            ActionGroup toolbar = (ActionGroup) explorer.getActions(false).getFirst();
+            AnAction copy = findAction(toolbar, "Copy payload as JSON");
+            AnAction scratch = findAction(toolbar, "Create scratch file from payload");
+            EncodedJwtPanel encoded = UIUtil.findComponentOfType(explorer, EncodedJwtPanel.class);
+            JBTextArea input = UIUtil.findComponentOfType(encoded, JBTextArea.class);
+            JPanel formatError = findComponentNamed(explorer, "jwt.format.error", JPanel.class);
+            JLabel formatMessage = findComponentNamed(explorer, "jwt.format.message", JLabel.class);
+            JButton verify = findComponentNamed(explorer, "jwt.verifySignature.button", JButton.class);
+            JTabbedPane tabs = UIUtil.findComponentOfType(explorer, JTabbedPane.class);
+            assertNotNull(encoded);
+            assertNotNull(input);
+            assertNotNull(formatError);
+            assertNotNull(formatMessage);
+            assertNotNull(verify);
+            assertNotNull(tabs);
+
+            String validToken = tokenWithClaim().toString();
+            input.setText(validToken);
+            JTextField secretField = UIUtil.findComponentOfType((JComponent) tabs.getComponentAt(2), JTextField.class);
+            secretField.setText("secret");
+            String[] parts = validToken.split("\\.", -1);
+            input.setText(parts[0] + "." + parts[1] + ".%");
+
+            JBTable claims = UIUtil.findComponentOfType((JComponent) tabs.getComponentAt(0), JBTable.class);
+            JBTable header = UIUtil.findComponentOfType((JComponent) tabs.getComponentAt(1), JBTable.class);
+            assertEquals(1, claims.getRowCount());
+            assertTrue(header.getRowCount() > 0);
+            assertTrue(isEnabled(copy));
+            assertTrue(isEnabled(scratch));
+            assertFalse(verify.isEnabled());
+            assertFalse(findComponentNamed(explorer, "jwt.verification.input.hint", JPanel.class).isVisible());
+            assertFalse(formatError.isVisible());
+            assertEquals(300, scheduler.lastDelayMillis);
+
+            scheduler.runLastTask();
+            assertTrue(formatError.isVisible());
+            assertEquals("Signature is not valid unpadded Base64URL.", formatMessage.getText());
+
+            input.setText("invalid.jwt");
+            assertEquals(0, claims.getRowCount());
+            assertEquals(0, header.getRowCount());
+            assertFalse(isEnabled(copy));
+            assertFalse(isEnabled(scratch));
+            assertFalse(verify.isEnabled());
+            assertEquals("secret", secretField.getText());
+            assertFalse(formatError.isVisible());
+        } finally {
+            Disposer.dispose(explorer);
+        }
+    }
+
+    public void testOnlyLatestFormatErrorAppearsAndCorrectionOrResetDiscardsCallbacks() {
+        ManualFormatFeedbackScheduler scheduler = new ManualFormatFeedbackScheduler();
+        JwtExplorer explorer = new JwtExplorer(getProject(), scheduler);
+        try {
+            EncodedJwtPanel encoded = UIUtil.findComponentOfType(explorer, EncodedJwtPanel.class);
+            JBTextArea input = UIUtil.findComponentOfType(encoded, JBTextArea.class);
+            JPanel formatError = findComponentNamed(explorer, "jwt.format.error", JPanel.class);
+            JLabel formatMessage = findComponentNamed(explorer, "jwt.format.message", JLabel.class);
+
+            input.setText("invalid.jwt");
+            int oldTask = scheduler.taskCount() - 1;
+            input.setText("%.e30.%");
+            int latestTask = scheduler.taskCount() - 1;
+
+            scheduler.runTask(oldTask);
+            assertFalse(formatError.isVisible());
+            scheduler.runTask(latestTask);
+            assertTrue(formatError.isVisible());
+            assertEquals("Header is not valid unpadded Base64URL.", formatMessage.getText());
+
+            input.setText(tokenWithClaim().toString());
+            scheduler.runTask(latestTask);
+            assertFalse(formatError.isVisible());
+
+            input.setText("invalid.jwt");
+            int resetTask = scheduler.taskCount() - 1;
+            AnAction reset = findAction((ActionGroup) explorer.getActions(false).getFirst(), "Reset");
+            reset.actionPerformed(TestActionEvent.createTestEvent(reset));
+            scheduler.runTask(resetTask);
+            assertFalse(formatError.isVisible());
+        } finally {
+            Disposer.dispose(explorer);
+        }
+    }
+
+    public void testNewJwtResigningAndDisposalDiscardPendingFormatCallbacks() {
+        ManualFormatFeedbackScheduler scheduler = new ManualFormatFeedbackScheduler();
+        JwtPanel panel = new JwtPanel(getProject(), scheduler);
+        JPanel formatError = findComponentNamed(panel.getRootPanel(), "jwt.format.error", JPanel.class);
+        try {
+            JwtFormatIssue issue = new JwtFormatIssue(
+                    JwtFormatIssue.Segment.SIGNATURE, JwtFormatIssue.Reason.INVALID_BASE64URL);
+            panel.setFormatIssue(issue);
+            int newJwtTask = scheduler.taskCount() - 1;
+            panel.setJwt(tokenWithClaim());
+            scheduler.runTask(newJwtTask);
+            assertFalse(formatError.isVisible());
+
+            String[] parts = tokenWithClaim().toString().split("\\.", -1);
+            panel.setJwt(new Jwt(parts[0] + "." + parts[1] + ".%"));
+            int resignTask = scheduler.taskCount() - 1;
+            panel.setSignatureContext(new HS256SignatureContext("secret"));
+            panel.updateClaim(new StringClaim("subject", "updated"), null);
+            scheduler.runTask(resignTask);
+            assertFalse(formatError.isVisible());
+
+            panel.setFormatIssue(issue);
+            int disposedTask = scheduler.taskCount() - 1;
+            Disposer.dispose(panel);
+            scheduler.runTask(disposedTask);
+            assertFalse(formatError.isVisible());
+        } finally {
+            Disposer.dispose(panel);
         }
     }
 
@@ -270,6 +394,33 @@ public class JwtActionUpdateStateTest extends LightPlatformTestCase {
             if (child instanceof Container childContainer) {
                 layoutRecursively(childContainer);
             }
+        }
+    }
+
+    private static final class ManualFormatFeedbackScheduler implements JwtPanel.FormatFeedbackScheduler {
+        private final List<Runnable> tasks = new ArrayList<>();
+        private long lastDelayMillis;
+
+        @Override
+        public void schedule(long delayMillis, Runnable task) {
+            this.lastDelayMillis = delayMillis;
+            this.tasks.add(task);
+        }
+
+        @Override
+        public void cancel() {
+        }
+
+        private int taskCount() {
+            return this.tasks.size();
+        }
+
+        private void runLastTask() {
+            runTask(this.tasks.size() - 1);
+        }
+
+        private void runTask(int index) {
+            this.tasks.get(index).run();
         }
     }
 }

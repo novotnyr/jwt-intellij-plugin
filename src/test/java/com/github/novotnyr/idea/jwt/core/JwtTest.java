@@ -11,6 +11,17 @@ import java.util.List;
 
 public class JwtTest {
     @Test
+    public void successfulResigningReplacesThePreviousSignatureFormatIssue() {
+        Jwt jwt = new Jwt("eyJhbGciOiJIUzI1NiJ9.e30.%");
+        Assert.assertTrue(jwt.getSignatureFormatIssue().isPresent());
+
+        jwt.setSignatureContext(new HS256SignatureContext("secret"));
+        jwt.setPayloadClaim(new StringClaim("sub", "alice"));
+
+        Assert.assertTrue(jwt.getSignatureFormatIssue().isEmpty());
+    }
+
+    @Test
     @Ignore
     public void test() throws Exception {
         Jwt jwt = new Jwt();

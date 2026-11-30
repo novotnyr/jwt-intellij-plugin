@@ -1,9 +1,8 @@
 package com.github.novotnyr.idea.jwt;
 
-import com.auth0.jwt.exceptions.JWTDecodeException;
-import com.auth0.jwt.exceptions.SignatureVerificationException;
 import com.github.novotnyr.idea.jwt.action.CreateScratchFileAction;
 import com.github.novotnyr.idea.jwt.core.Jwt;
+import com.github.novotnyr.idea.jwt.core.JwtFormatException;
 import com.github.novotnyr.idea.jwt.ui.ClipboardUtils;
 import com.github.novotnyr.idea.jwt.ui.NewJwtDialog;
 import com.intellij.icons.AllIcons;
@@ -16,12 +15,8 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.ui.SimpleToolWindowPanel;
-import com.intellij.openapi.ui.popup.Balloon;
-import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.ui.JBSplitter;
-import com.intellij.ui.awt.RelativePoint;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
 
@@ -38,11 +33,17 @@ public class JwtExplorer extends SimpleToolWindowPanel implements Disposable {
     private boolean updatingEncodedJwt;
 
     public JwtExplorer(Project project) {
+        this(project, null);
+    }
+
+    JwtExplorer(Project project, JwtPanel.FormatFeedbackScheduler formatFeedbackScheduler) {
         super(true);
         this.project = project;
 
         this.encodedJwtPanel = new EncodedJwtPanel();
-        this.jwtPanel = new JwtPanel(project);
+        this.jwtPanel = formatFeedbackScheduler == null
+                ? new JwtPanel(project)
+                : new JwtPanel(project, formatFeedbackScheduler);
         Disposer.register(this, this.jwtPanel);
         configureToolbar();
 
@@ -57,31 +58,11 @@ public class JwtExplorer extends SimpleToolWindowPanel implements Disposable {
                     return;
                 }
                 Jwt jwt = new Jwt(jwtString);
-                JwtExplorer.this.jwtPanel.setJwt(jwt);
                 JwtExplorer.this.jwt = jwt;
-            } catch (SignatureVerificationException e) {
+                JwtExplorer.this.jwtPanel.setJwt(jwt);
+            } catch (JwtFormatException e) {
                 clearParsedJwt();
-                JBPopupFactory.getInstance()
-                        .createHtmlTextBalloonBuilder(e.getMessage(), MessageType.ERROR, null)
-                        .setFadeoutTime(7500)
-                        .createBalloon()
-                        .show(RelativePoint.getNorthWestOf(JwtExplorer.this.encodedJwtPanel),
-                                Balloon.Position.atRight);
-            } catch (JWTDecodeException e) {
-                clearParsedJwt();
-                JBPopupFactory.getInstance()
-                        .createHtmlTextBalloonBuilder("JWT has a wrong syntax:" + e.getMessage(), MessageType.ERROR, null)
-                        .setFadeoutTime(7500)
-                        .createBalloon()
-                        .show(RelativePoint.getNorthWestOf(JwtExplorer.this.encodedJwtPanel),
-                                Balloon.Position.atRight);
-            } catch (SecretNotSpecifiedException e) {
-                JBPopupFactory.getInstance()
-                        .createHtmlTextBalloonBuilder(e.getMessage(), MessageType.ERROR, null)
-                        .setFadeoutTime(7500)
-                        .createBalloon()
-                        .show(RelativePoint.getNorthWestOf(JwtExplorer.this.encodedJwtPanel),
-                                Balloon.Position.atRight);
+                JwtExplorer.this.jwtPanel.setFormatIssue(e.issue());
             }
         });
         this.jwtPanel.addJwtListener(evt -> {

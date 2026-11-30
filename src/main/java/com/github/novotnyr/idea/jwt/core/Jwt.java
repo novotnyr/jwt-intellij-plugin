@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 public class Jwt {
     public static Jwt EMPTY = new Jwt();
@@ -125,6 +126,10 @@ public class Jwt {
             throw new JWTDecodeException("The token is null");
         }
         return this.parsedJwt;
+    }
+
+    public Optional<JwtFormatIssue> getSignatureFormatIssue() {
+        return this.parsedJwt == null ? Optional.empty() : this.parsedJwt.signatureFormatIssue();
     }
 
     @Override

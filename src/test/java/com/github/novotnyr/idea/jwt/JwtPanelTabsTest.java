@@ -10,6 +10,7 @@ import com.github.novotnyr.idea.jwt.hs256.HS256SignatureContext;
 import com.github.novotnyr.idea.jwt.hs384.HS384Panel;
 import com.github.novotnyr.idea.jwt.hs384.HS384SignatureContext;
 import com.github.novotnyr.idea.jwt.rs256.RS256Panel;
+import com.github.novotnyr.idea.jwt.ui.ClipboardUtils;
 import com.github.novotnyr.idea.jwt.validation.ClaimError;
 import com.intellij.ide.CopyPasteManagerEx;
 import com.intellij.icons.AllIcons;
@@ -135,6 +136,7 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
                     "jwt.verifySignature.button", JButton.class);
             JPanel signatureResult = findComponentNamed(panel.getRootPanel(),
                     "jwt.signature.result", JPanel.class);
+            JPanel formatError = findComponentNamed(panel.getRootPanel(), "jwt.format.error", JPanel.class);
             JLabel signatureMessage = findComponentNamed(panel.getRootPanel(),
                     "jwt.signature.message", JLabel.class);
             JLabel signatureIcon = findComponentNamed(panel.getRootPanel(),
@@ -150,6 +152,7 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
                     "jwt.verification.input.icon", JLabel.class);
             assertNotNull(verifySignature);
             assertNotNull(signatureResult);
+            assertNotNull(formatError);
             assertNotNull(signatureMessage);
             assertNotNull(signatureIcon);
             assertNotNull(feedbackStack);
@@ -159,10 +162,12 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
             assertNotNull(missingInputIcon);
             assertSame(feedbackStack, expirationWarning.getParent());
             assertSame(feedbackStack, signatureResult.getParent());
+            assertSame(feedbackStack, formatError.getParent());
             assertSame(feedbackStack, missingInputHint.getParent());
             assertEquals(0, feedbackStack.getComponentZOrder(expirationWarning));
-            assertEquals(1, feedbackStack.getComponentZOrder(signatureResult));
-            assertEquals(2, feedbackStack.getComponentZOrder(missingInputHint));
+            assertEquals(1, feedbackStack.getComponentZOrder(formatError));
+            assertEquals(2, feedbackStack.getComponentZOrder(signatureResult));
+            assertEquals(3, feedbackStack.getComponentZOrder(missingInputHint));
             assertEquals(expirationWarning.getBackground(), missingInputHint.getBackground());
             assertEquals(expirationWarning.getInsets(), missingInputHint.getInsets());
             assertEquals(AllIcons.General.BalloonWarning, missingInputIcon.getIcon());
@@ -195,7 +200,7 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
             assertFalse(missingInputHint.isVisible());
             verifySignature.doClick();
             assertTrue(signatureResult.isVisible());
-            assertTrue(signatureMessage.getText().startsWith("Signature invalid:"));
+            assertEquals("Signature doesn’t match this token and key", signatureMessage.getText());
             assertEquals(signatureMessage.getText(), signatureMessage.getToolTipText());
             assertSame(AllIcons.General.BalloonWarning, signatureIcon.getIcon());
             assertTrue(signatureResult.isOpaque());
@@ -229,6 +234,91 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
         } finally {
             Disposer.dispose(panel);
         }
+    }
+
+    public void testSameLengthSignatureChangesRemainVerificationFailuresNotFormatIssues() {
+        Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.HS256,
+                new HS256SignatureContext("secret"), false);
+        String[] parts = signed.toString().split("\\.", -1);
+        char replacement = parts[2].charAt(0) == 'A' ? 'B' : 'A';
+        parts[2] = replacement + parts[2].substring(1);
+        Jwt altered = new Jwt(String.join(".", parts));
+        assertTrue(altered.getSignatureFormatIssue().isEmpty());
+
+        JwtPanel panel = new JwtPanel(getProject());
+        try {
+            panel.setJwt(altered);
+            HS256Panel secret = (HS256Panel) panel.getSecretPanel();
+            secret.setSecret("secret");
+            JButton verify = findComponentNamed(panel.getVerificationToolbarComponent(),
+                    "jwt.verifySignature.button", JButton.class);
+            JPanel formatError = findComponentNamed(panel.getRootPanel(), "jwt.format.error", JPanel.class);
+            JPanel signatureResult = findComponentNamed(panel.getRootPanel(),
+                    "jwt.signature.result", JPanel.class);
+            JLabel signatureMessage = findComponentNamed(panel.getRootPanel(),
+                    "jwt.signature.message", JLabel.class);
+
+            assertTrue(verify.isEnabled());
+            assertFalse(formatError.isVisible());
+            verify.doClick();
+            assertTrue(signatureResult.isVisible());
+            assertEquals("Signature doesn’t match this token and key", signatureMessage.getText());
+            assertFalse(formatError.isVisible());
+        } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testFormatFeedbackDoesNotReplaceExpirationWarning() {
+        Instant expiration = Instant.now().minusSeconds(10);
+        Jwt jwt = JwtFactory.getInstance().newJwt(SignatureAlgorithm.HS256,
+                new HS256SignatureContext("secret"), false);
+        jwt.setPayloadClaim(DateClaim.fromNumericDate("exp", NumericDate.fromInstant(expiration)));
+        jwt.rebuild();
+        String[] parts = jwt.toString().split("\\.", -1);
+
+        ManualFormatFeedbackScheduler scheduler = new ManualFormatFeedbackScheduler();
+        JwtPanel panel = new JwtPanel(getProject(), scheduler);
+        try {
+            panel.setJwt(new Jwt(parts[0] + "." + parts[1] + ".%"));
+
+            JPanel expirationWarning = findComponentNamed(panel.getRootPanel(),
+                    "jwt.expiration.warning", JPanel.class);
+            JPanel formatError = findComponentNamed(panel.getRootPanel(), "jwt.format.error", JPanel.class);
+            JButton verify = findComponentNamed(panel.getVerificationToolbarComponent(),
+                    "jwt.verifySignature.button", JButton.class);
+            JPanel missingInputHint = findComponentNamed(panel.getRootPanel(),
+                    "jwt.verification.input.hint", JPanel.class);
+            assertTrue(expirationWarning.isVisible());
+            assertFalse(formatError.isVisible());
+            assertFalse(verify.isEnabled());
+            assertFalse(missingInputHint.isVisible());
+
+            scheduler.runScheduledTask();
+
+            assertTrue(expirationWarning.isVisible());
+            assertTrue(formatError.isVisible());
+        } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testCopyPayloadSupportsBase64UrlUnicodeAndPrecisionWithMalformedSignature() {
+        String payloadJson = "{\"unicode\":\"🌍\",\"large\":9007199254740993}";
+        String encodedPayload = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
+        assertTrue("The test payload must exercise Base64URL-only characters",
+                encodedPayload.contains("-") || encodedPayload.contains("_"));
+        String encodedHeader = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8));
+        Jwt jwt = new Jwt(encodedHeader + "." + encodedPayload + ".%");
+        assertTrue(jwt.getSignatureFormatIssue().isPresent());
+
+        ClipboardUtils.copyPayload(jwt);
+
+        String clipboardText = CopyPasteManagerEx.getInstanceEx().getContents(DataFlavor.stringFlavor);
+        assertTrue(clipboardText.contains("🌍"));
+        assertTrue(clipboardText.contains("9007199254740993"));
     }
 
     public void testWarningFeedbackMatchesClaimBannerAndTracksThemeColors() {
@@ -499,8 +589,10 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
             assertSame(feedbackStack,
                     ((BorderLayout) parsedContent.getLayout()).getLayoutComponent(BorderLayout.NORTH));
             assertEquals(0, feedbackStack.getComponentZOrder(warning));
-            assertEquals(1, feedbackStack.getComponentZOrder(signatureResult));
-            assertEquals(2, feedbackStack.getComponentZOrder(missingInputHint));
+            assertEquals(1, feedbackStack.getComponentZOrder(findComponentNamed(
+                    panel.getRootPanel(), "jwt.format.error", JPanel.class)));
+            assertEquals(2, feedbackStack.getComponentZOrder(signatureResult));
+            assertEquals(3, feedbackStack.getComponentZOrder(missingInputHint));
             JLabel message = findComponentNamed(warning, "jwt.expiration.message", JLabel.class);
             assertNotNull(message);
             assertEquals("Token expired at " + expiration, message.getText());
@@ -522,7 +614,7 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
             assertTrue(verifySignature.isEnabled());
             verifySignature.doClick();
             assertTrue(signatureResult.isVisible());
-            assertTrue(signatureMessage.getText().startsWith("Signature invalid:"));
+            assertEquals("Signature doesn’t match this token and key", signatureMessage.getText());
             assertSame(AllIcons.General.BalloonWarning, signatureIcon.getIcon());
             assertTrue(warning.isVisible());
 
@@ -1294,6 +1386,31 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
                 throw new AssertionError("No expiration refresh was scheduled");
             }
             task.run();
+        }
+    }
+
+    private static final class ManualFormatFeedbackScheduler implements JwtPanel.FormatFeedbackScheduler {
+        private Runnable scheduledTask;
+
+        private long delayMillis;
+
+        @Override
+        public void schedule(long delayMillis, Runnable task) {
+            this.delayMillis = delayMillis;
+            this.scheduledTask = task;
+        }
+
+        @Override
+        public void cancel() {
+        }
+
+        private void runScheduledTask() {
+            assertEquals(300, this.delayMillis);
+            if (this.scheduledTask == null) {
+                throw new AssertionError("No format feedback was scheduled");
+            }
+            this.scheduledTask.run();
+            this.scheduledTask = null;
         }
     }
 

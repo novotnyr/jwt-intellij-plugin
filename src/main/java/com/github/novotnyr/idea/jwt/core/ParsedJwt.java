@@ -13,6 +13,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Exposes unmodified claims and preserves the encoded segments used to verify the signature.
@@ -25,7 +26,7 @@ import java.util.Map;
  * the plugin display the original value and report a claim error.
  */
 record ParsedJwt(String token, String encodedHeader, String encodedPayload, String signature,
-                 ObjectNode header, ObjectNode payload) implements DecodedJWT {
+                 ObjectNode header, ObjectNode payload, Optional<JwtFormatIssue> signatureFormatIssue) implements DecodedJWT {
     @Override
     public String getToken() {
         return this.token;

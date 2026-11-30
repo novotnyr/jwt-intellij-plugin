@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.github.novotnyr.idea.jwt.Configuration.TimestampFormat;
 import com.github.novotnyr.idea.jwt.action.AddClaimActionButtonController;
 import com.github.novotnyr.idea.jwt.core.Jwt;
+import com.github.novotnyr.idea.jwt.core.JwtFormatIssue;
 import com.github.novotnyr.idea.jwt.core.NamedClaim;
 import com.github.novotnyr.idea.jwt.core.NumericDate;
 import com.github.novotnyr.idea.jwt.datatype.DataTypeRegistry;
@@ -105,6 +106,7 @@ public class JwtPanel implements Disposable {
     private static final Logger LOG = Logger.getInstance(JwtPanel.class);
     private static final int SECRET_TAB_INDEX = 2;
     private static final String DEFAULT_SECRET_TAB_TITLE = "Signature";
+    private static final int FORMAT_FEEDBACK_DELAY_MILLIS = 300;
 
     private final Project project;
 
@@ -123,6 +125,10 @@ public class JwtPanel implements Disposable {
     private final JPanel expirationWarningPanel = new JPanel(new BorderLayout(JBUI.scale(8), 0));
 
     private final JLabel expirationWarningMessage = new JLabel();
+
+    private final JPanel formatErrorPanel = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+
+    private final JLabel formatErrorMessage = new JLabel();
 
     private final JPanel feedbackPanel = new JPanel();
 
@@ -176,6 +182,8 @@ public class JwtPanel implements Disposable {
 
     private final ClaimRefreshScheduler claimRefreshScheduler;
 
+    private final FormatFeedbackScheduler formatFeedbackScheduler;
+
     private final JwtSignatureValidator signatureValidator = new JwtSignatureValidator();
 
     private Jwt jwt = Jwt.EMPTY;
@@ -184,6 +192,8 @@ public class JwtPanel implements Disposable {
 
     /** Prevents delayed RSA work from updating this panel after disposal. */
     private boolean disposed;
+
+    private long formatFeedbackGeneration;
 
     /**
      * Key text last populated from preferences, including its document stamps.
@@ -195,26 +205,36 @@ public class JwtPanel implements Disposable {
     private long rsaDefaultsGeneration;
 
     public JwtPanel(Project project) {
-        this(project, AppExecutorUtil.getAppExecutorService(), Clock.systemUTC(), new SwingClaimRefreshScheduler());
+        this(project, AppExecutorUtil.getAppExecutorService(), Clock.systemUTC(),
+                new SwingClaimRefreshScheduler(), new SwingFormatFeedbackScheduler());
     }
 
     JwtPanel(Project project, Executor rsaExecutor) {
-        this(project, rsaExecutor, Clock.systemUTC(), new SwingClaimRefreshScheduler());
+        this(project, rsaExecutor, Clock.systemUTC(), new SwingClaimRefreshScheduler(), new SwingFormatFeedbackScheduler());
+    }
+
+    JwtPanel(Project project, FormatFeedbackScheduler formatFeedbackScheduler) {
+        this(project, AppExecutorUtil.getAppExecutorService(), Clock.systemUTC(),
+                new SwingClaimRefreshScheduler(), formatFeedbackScheduler);
     }
 
     JwtPanel(Project project, Clock clock, ClaimRefreshScheduler claimRefreshScheduler) {
-        this(project, AppExecutorUtil.getAppExecutorService(), clock, claimRefreshScheduler);
+        this(project, AppExecutorUtil.getAppExecutorService(), clock,
+                claimRefreshScheduler, new SwingFormatFeedbackScheduler());
     }
 
     private JwtPanel(Project project, Executor rsaExecutor, Clock clock,
-                     ClaimRefreshScheduler claimRefreshScheduler) {
+                     ClaimRefreshScheduler claimRefreshScheduler,
+                     FormatFeedbackScheduler formatFeedbackScheduler) {
         this.project = project;
         this.rsaExecutor = rsaExecutor;
         this.clock = clock;
         this.claimRefreshScheduler = claimRefreshScheduler;
+        this.formatFeedbackScheduler = formatFeedbackScheduler;
         Disposer.register(this, this.unrecognizedSecretPanel);
         PluginPreferences.getInstance(project).addKeyFilesChangeListener(this::onKeyFilesChanged, this);
         configureExpirationWarningPanel();
+        configureFormatErrorPanel();
         configureSignatureResultPanel();
         createUIComponents();
 
@@ -289,11 +309,24 @@ public class JwtPanel implements Disposable {
         this.expirationWarningPanel.setVisible(false);
     }
 
+    private void configureFormatErrorPanel() {
+        this.formatErrorPanel.setName("jwt.format.error");
+        this.formatErrorPanel.setOpaque(true);
+        this.formatErrorPanel.setBackground(this.warningBackground);
+        this.formatErrorPanel.setBorder(JBUI.Borders.empty(8, 12));
+        this.formatErrorPanel.add(new JLabel(AllIcons.General.BalloonWarning), BorderLayout.WEST);
+        this.formatErrorMessage.setName("jwt.format.message");
+        this.formatErrorMessage.setForeground(this.warningForeground);
+        this.formatErrorPanel.add(this.formatErrorMessage, BorderLayout.CENTER);
+        this.formatErrorPanel.setVisible(false);
+    }
+
     private void configureSignatureResultPanel() {
         this.feedbackPanel.setName("jwt.feedback.stack");
         this.feedbackPanel.setLayout(new BoxLayout(this.feedbackPanel, BoxLayout.Y_AXIS));
         this.feedbackPanel.setOpaque(false);
         this.feedbackPanel.add(this.expirationWarningPanel);
+        this.feedbackPanel.add(this.formatErrorPanel);
 
         this.signatureResultPanel.setName("jwt.signature.result");
         this.signatureResultPanel.setOpaque(true);
@@ -558,6 +591,9 @@ public class JwtPanel implements Disposable {
     }
 
     private void onVerifySignatureButtonClick(@SuppressWarnings("unused") ActionEvent event) {
+        if (this.jwt.getSignatureFormatIssue().isPresent()) {
+            return;
+        }
         RS256Panel rsaPanel = this.secretPanel instanceof RS256Panel panel ? panel : null;
         RS256Panel.KeyTextSnapshot keyText = rsaPanel == null ? null : rsaPanel.snapshotKeyText();
         Jwt originalJwt = this.jwt;
@@ -578,7 +614,7 @@ public class JwtPanel implements Disposable {
                         this.secretPanel.getSignatureVerificationContext());
             }
             if (signatureError.isPresent()) {
-                showVerificationResult("Signature invalid: " + signatureError.get().message(), true);
+                showVerificationResult(signatureError.get().message(), true);
             } else {
                 showVerificationResult("Signature verified", false);
             }
@@ -752,6 +788,9 @@ public class JwtPanel implements Disposable {
         if (this.jwt.isEmpty()) {
             return "Paste a JWT";
         }
+        if (this.jwt.getSignatureFormatIssue().isPresent()) {
+            return "Fix the JWT signature format";
+        }
         String algorithm = this.jwt.getAlgorithm();
         if (!SignatureAlgorithm.isSupported(algorithm)) {
             return "Unsupported algorithm " + algorithm;
@@ -797,6 +836,7 @@ public class JwtPanel implements Disposable {
 
     public void setJwt(Jwt jwt) {
         applyJwt(jwt, true);
+        setFormatIssue(jwt.getSignatureFormatIssue().orElse(null));
         if (!jwt.isEmpty()) {
             this.parsedTabs.setSelectedIndex(0);
         }
@@ -804,6 +844,7 @@ public class JwtPanel implements Disposable {
 
     public void clearParsedJwtKeepingSigningInput() {
         applyJwt(Jwt.EMPTY, false);
+        setFormatIssue(null);
         if (this.secretPanel == this.unrecognizedSecretPanel) {
             this.unrecognizedSecretPanel.showUnsupportedAlgorithm(null);
         }
@@ -1010,13 +1051,32 @@ public class JwtPanel implements Disposable {
     }
 
     private void refreshFeedbackPanel() {
-        this.feedbackPanel.setVisible(this.expirationWarningPanel.isVisible() || this.signatureResultPanel.isVisible()
+        this.feedbackPanel.setVisible(this.expirationWarningPanel.isVisible() || this.formatErrorPanel.isVisible()
+                || this.signatureResultPanel.isVisible()
                 || this.missingVerificationInputPanel.isVisible());
         JPanel parent = (JPanel) this.feedbackPanel.getParent();
         if (parent != null) {
             parent.revalidate();
             parent.repaint();
         }
+    }
+
+    void setFormatIssue(@Nullable JwtFormatIssue issue) {
+        long generation = ++this.formatFeedbackGeneration;
+        this.formatFeedbackScheduler.cancel();
+        this.formatErrorMessage.setText("");
+        this.formatErrorPanel.setVisible(false);
+        if (issue != null && !this.disposed) {
+            this.formatFeedbackScheduler.schedule(FORMAT_FEEDBACK_DELAY_MILLIS, () -> {
+                if (this.disposed || generation != this.formatFeedbackGeneration) {
+                    return;
+                }
+                this.formatErrorMessage.setText(issue.message());
+                this.formatErrorPanel.setVisible(true);
+                refreshFeedbackPanel();
+            });
+        }
+        refreshFeedbackPanel();
     }
 
 
@@ -1206,7 +1266,49 @@ public class JwtPanel implements Disposable {
         void cancel();
     }
 
+    interface FormatFeedbackScheduler {
+        void schedule(long delayMillis, Runnable task);
+
+        void cancel();
+    }
+
     private static final class SwingClaimRefreshScheduler implements ClaimRefreshScheduler {
+        private Timer timer;
+
+        private long generation;
+
+        @Override
+        public void schedule(long delayMillis, Runnable task) {
+            cancel();
+            long scheduledGeneration = ++this.generation;
+            int delay = (int) Math.max(1L, Math.min(delayMillis, Integer.MAX_VALUE));
+            this.timer = new Timer(delay, event -> {
+                if (scheduledGeneration != this.generation) {
+                    return;
+                }
+                Timer timer = this.timer;
+                this.timer = null;
+                if (timer != null) {
+                    timer.stop();
+                }
+                task.run();
+            });
+            this.timer.setRepeats(false);
+            this.timer.start();
+        }
+
+        @Override
+        public void cancel() {
+            this.generation++;
+            Timer timer = this.timer;
+            this.timer = null;
+            if (timer != null) {
+                timer.stop();
+            }
+        }
+    }
+
+    private static final class SwingFormatFeedbackScheduler implements FormatFeedbackScheduler {
         private Timer timer;
 
         private long generation;
@@ -1246,6 +1348,7 @@ public class JwtPanel implements Disposable {
     public void dispose() {
         this.disposed = true;
         this.claimRefreshScheduler.cancel();
+        setFormatIssue(null);
         dismissClaimErrorTooltip();
         this.secretPanel.removeSignatureContextChangedListener();
         this.secretPanels.clear();

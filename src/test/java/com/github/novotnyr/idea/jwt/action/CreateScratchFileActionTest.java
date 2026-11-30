@@ -16,7 +16,9 @@ import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.TestActionEvent;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.UUID;
 
 import static com.intellij.ide.scratch.ScratchFileService.Option.create_if_missing;
@@ -70,6 +72,44 @@ public class CreateScratchFileActionTest extends LightPlatformTestCase {
             assertTrue(Arrays.asList(editors.getSelectedFiles()).contains(scratchFile));
             assertNotEquals(source, textOf(scratchFile));
             assertTrue(textOf(scratchFile).contains("\"nonce\":"));
+        } finally {
+            closeAndDelete(scratchFile);
+        }
+    }
+
+    public void testActionExportsBase64UrlUnicodePayloadWithMalformedSignature() throws Exception {
+        String payloadJson = "{\"unicode\":\"🌍\",\"large\":9007199254740993,\"nonce\":\"" +
+                UUID.randomUUID() + "\"}";
+        String encodedHeader = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8));
+        String encodedPayload = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
+        assertTrue("The test payload must exercise Base64URL-only characters",
+                encodedPayload.contains("-") || encodedPayload.contains("_"));
+        Jwt jwt = new Jwt(encodedHeader + "." + encodedPayload + ".%");
+        assertTrue(jwt.getSignatureFormatIssue().isPresent());
+        CreateScratchFileAction action = new CreateScratchFileAction() {
+            @Override
+            protected Jwt getJwt() {
+                return jwt;
+            }
+        };
+        String source = action.getJwtPayloadString();
+        String expectedName = "jwt-" + source.hashCode() + ".json";
+        FileEditorManager editors = FileEditorManager.getInstance(getProject());
+        VirtualFile scratchFile = null;
+        try {
+            action.actionPerformed(TestActionEvent.createTestEvent(action,
+                    SimpleDataContext.getProjectContext(getProject())));
+
+            scratchFile = Arrays.stream(editors.getOpenFiles())
+                    .filter(file -> expectedName.equals(file.getName()))
+                    .findFirst()
+                    .orElse(null);
+            assertNotNull(scratchFile);
+            String scratchText = textOf(scratchFile);
+            assertTrue(scratchText.contains("🌍"));
+            assertTrue(scratchText.contains("9007199254740993"));
         } finally {
             closeAndDelete(scratchFile);
         }

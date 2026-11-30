@@ -4,7 +4,11 @@ import org.jetbrains.annotations.NotNull;
 
 public record SignatureError(String message) {
     public SignatureError() {
-        this("Signature verification failed");
+        this("Signature doesn’t match this token and key");
+    }
+
+    public static SignatureError forMismatch() {
+        return new SignatureError("Signature doesn’t match this token and key");
     }
 
     public static SignatureError forEmptySecret() {
