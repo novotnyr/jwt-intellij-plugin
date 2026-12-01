@@ -52,13 +52,11 @@ public final class JwtDecoder {
 
     ParsedJwt parse(String token) {
         if (token == null) {
-            throw new JwtFormatException(new JwtProblem(
-                    JwtProblem.Segment.STRUCTURE, JwtProblem.Reason.WRONG_PART_COUNT));
+            throw new JwtFormatException(JwtProblem.Segment.STRUCTURE, JwtProblem.Reason.WRONG_PART_COUNT);
         }
         String[] parts = token.split("\\.", -1);
         if (parts.length != 3) {
-            throw new JwtFormatException(new JwtProblem(
-                    JwtProblem.Segment.STRUCTURE, JwtProblem.Reason.WRONG_PART_COUNT));
+            throw new JwtFormatException(JwtProblem.Segment.STRUCTURE, JwtProblem.Reason.WRONG_PART_COUNT);
         }
 
         ObjectNode header = parseObject(parts[0], JwtProblem.Segment.HEADER);
@@ -74,7 +72,7 @@ public final class JwtDecoder {
 
     private ObjectNode parseObject(String encoded, JwtProblem.Segment segment) {
         if (!isUnpaddedBase64Url(encoded)) {
-            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_BASE64URL));
+            throw new JwtFormatException(segment, JwtProblem.Reason.INVALID_BASE64URL);
         }
         try {
             byte[] bytes = Base64.getUrlDecoder().decode(encoded);
@@ -82,13 +80,13 @@ public final class JwtDecoder {
             if (JSON_READER.readTree(json) instanceof ObjectNode claims) {
                 return claims;
             }
-            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.NOT_JSON_OBJECT));
+            throw new JwtFormatException(segment, JwtProblem.Reason.NOT_JSON_OBJECT);
         } catch (CharacterCodingException e) {
-            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_UTF8), e);
+            throw new JwtFormatException(segment, JwtProblem.Reason.INVALID_UTF8, e);
         } catch (IOException e) {
-            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_JSON), e);
+            throw new JwtFormatException(segment, JwtProblem.Reason.INVALID_JSON, e);
         } catch (IllegalArgumentException e) {
-            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_BASE64URL), e);
+            throw new JwtFormatException(segment, JwtProblem.Reason.INVALID_BASE64URL, e);
         }
     }
 

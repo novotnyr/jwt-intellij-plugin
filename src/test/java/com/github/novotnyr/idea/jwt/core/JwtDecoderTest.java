@@ -9,6 +9,7 @@ import org.junit.Test;
 
 import java.math.BigInteger;
 import java.nio.charset.Charset;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
@@ -133,6 +134,7 @@ public class JwtDecoderTest {
         JwtFormatException error = assertThrows(JwtFormatException.class, () -> this.decoder.decode(encoded));
         assertEquals(JwtProblem.Segment.PAYLOAD, error.problem().segment());
         assertEquals(JwtProblem.Reason.INVALID_UTF8, error.problem().reason());
+        assertTrue(error.getCause() instanceof CharacterCodingException);
     }
 
     @Test
@@ -231,6 +233,7 @@ public class JwtDecoderTest {
         JwtFormatException error = assertThrows(JwtFormatException.class, () -> this.decoder.decode(token));
         assertEquals(segment, error.problem().segment());
         assertEquals(reason, error.problem().reason());
+        assertEquals(error.problem().message(), error.getMessage());
     }
 
     private static String token(String payload) {
