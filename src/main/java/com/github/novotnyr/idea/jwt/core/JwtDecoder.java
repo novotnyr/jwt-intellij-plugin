@@ -52,29 +52,29 @@ public final class JwtDecoder {
 
     ParsedJwt parse(String token) {
         if (token == null) {
-            throw new JwtFormatException(new JwtFormatIssue(
-                    JwtFormatIssue.Segment.STRUCTURE, JwtFormatIssue.Reason.WRONG_PART_COUNT));
+            throw new JwtFormatException(new JwtProblem(
+                    JwtProblem.Segment.STRUCTURE, JwtProblem.Reason.WRONG_PART_COUNT));
         }
         String[] parts = token.split("\\.", -1);
         if (parts.length != 3) {
-            throw new JwtFormatException(new JwtFormatIssue(
-                    JwtFormatIssue.Segment.STRUCTURE, JwtFormatIssue.Reason.WRONG_PART_COUNT));
+            throw new JwtFormatException(new JwtProblem(
+                    JwtProblem.Segment.STRUCTURE, JwtProblem.Reason.WRONG_PART_COUNT));
         }
 
-        ObjectNode header = parseObject(parts[0], JwtFormatIssue.Segment.HEADER);
+        ObjectNode header = parseObject(parts[0], JwtProblem.Segment.HEADER);
         ObjectNode payload = parsePayload(parts[1]);
-        JwtFormatIssue signatureFormatIssue = parseSignatureIssue(parts[2], header.path("alg").asText(null));
-        return new ParsedJwt(token, parts[0], parts[1], parts[2], header, payload, signatureFormatIssue);
+        JwtProblem signatureProblem = parseSignatureProblem(parts[2], header.path("alg").asText(null));
+        return new ParsedJwt(token, parts[0], parts[1], parts[2], header, payload, signatureProblem);
     }
 
     /** Parses a Base64URL payload segment as JSON with full numeric precision. */
     public ObjectNode parsePayload(String encodedPayload) {
-        return parseObject(encodedPayload, JwtFormatIssue.Segment.PAYLOAD);
+        return parseObject(encodedPayload, JwtProblem.Segment.PAYLOAD);
     }
 
-    private ObjectNode parseObject(String encoded, JwtFormatIssue.Segment segment) {
+    private ObjectNode parseObject(String encoded, JwtProblem.Segment segment) {
         if (!isUnpaddedBase64Url(encoded)) {
-            throw new JwtFormatException(new JwtFormatIssue(segment, JwtFormatIssue.Reason.INVALID_BASE64URL));
+            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_BASE64URL));
         }
         try {
             byte[] bytes = Base64.getUrlDecoder().decode(encoded);
@@ -82,31 +82,31 @@ public final class JwtDecoder {
             if (JSON_READER.readTree(json) instanceof ObjectNode claims) {
                 return claims;
             }
-            throw new JwtFormatException(new JwtFormatIssue(segment, JwtFormatIssue.Reason.NOT_JSON_OBJECT));
+            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.NOT_JSON_OBJECT));
         } catch (CharacterCodingException e) {
-            throw new JwtFormatException(new JwtFormatIssue(segment, JwtFormatIssue.Reason.INVALID_UTF8), e);
+            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_UTF8), e);
         } catch (IOException e) {
-            throw new JwtFormatException(new JwtFormatIssue(segment, JwtFormatIssue.Reason.INVALID_JSON), e);
+            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_JSON), e);
         } catch (IllegalArgumentException e) {
-            throw new JwtFormatException(new JwtFormatIssue(segment, JwtFormatIssue.Reason.INVALID_BASE64URL), e);
+            throw new JwtFormatException(new JwtProblem(segment, JwtProblem.Reason.INVALID_BASE64URL), e);
         }
     }
 
-    private @Nullable JwtFormatIssue parseSignatureIssue(String signature, String algorithm) {
+    private @Nullable JwtProblem parseSignatureProblem(String signature, String algorithm) {
         if (signature.isEmpty()) {
             return algorithm != null && !"none".equals(algorithm)
-                    ? new JwtFormatIssue(JwtFormatIssue.Segment.SIGNATURE, JwtFormatIssue.Reason.MISSING_SIGNATURE)
+                    ? new JwtProblem(JwtProblem.Segment.SIGNATURE, JwtProblem.Reason.MISSING_SIGNATURE)
                     : null;
         }
         if (!isUnpaddedBase64Url(signature)) {
-            return new JwtFormatIssue(JwtFormatIssue.Segment.SIGNATURE, JwtFormatIssue.Reason.INVALID_BASE64URL);
+            return new JwtProblem(JwtProblem.Segment.SIGNATURE, JwtProblem.Reason.INVALID_BASE64URL);
         }
 
         byte[] decodedSignature;
         try {
             decodedSignature = Base64.getUrlDecoder().decode(signature);
         } catch (IllegalArgumentException e) {
-            return new JwtFormatIssue(JwtFormatIssue.Segment.SIGNATURE, JwtFormatIssue.Reason.INVALID_BASE64URL);
+            return new JwtProblem(JwtProblem.Segment.SIGNATURE, JwtProblem.Reason.INVALID_BASE64URL);
         }
         int expectedLength = switch (algorithm == null ? "" : algorithm) {
             case SignatureAlgorithm.HS256 -> 32;
@@ -114,7 +114,7 @@ public final class JwtDecoder {
             default -> 0;
         };
         return expectedLength > 0 && decodedSignature.length != expectedLength
-                ? JwtFormatIssue.invalidSignatureLength(algorithm, expectedLength)
+                ? JwtProblem.invalidSignatureLength(algorithm, expectedLength)
                 : null;
     }
 

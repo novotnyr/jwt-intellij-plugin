@@ -236,14 +236,14 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
         }
     }
 
-    public void testSameLengthSignatureChangesRemainVerificationFailuresNotFormatIssues() {
+    public void testSameLengthSignatureChangesRemainVerificationFailuresNotFormatProblems() {
         Jwt signed = JwtFactory.getInstance().newJwt(SignatureAlgorithm.HS256,
                 new HS256SignatureContext("secret"), false);
         String[] parts = signed.toString().split("\\.", -1);
         char replacement = parts[2].charAt(0) == 'A' ? 'B' : 'A';
         parts[2] = replacement + parts[2].substring(1);
         Jwt altered = new Jwt(String.join(".", parts));
-        assertTrue(altered.getSignatureFormatIssue().isEmpty());
+        assertTrue(altered.getSignatureProblem().isEmpty());
 
         JwtPanel panel = new JwtPanel(getProject());
         try {
@@ -312,7 +312,7 @@ public class JwtPanelTabsTest extends LightPlatformTestCase {
         String encodedHeader = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8));
         Jwt jwt = new Jwt(encodedHeader + "." + encodedPayload + ".%");
-        assertTrue(jwt.getSignatureFormatIssue().isPresent());
+        assertTrue(jwt.getSignatureProblem().isPresent());
 
         ClipboardUtils.copyPayload(jwt);
 

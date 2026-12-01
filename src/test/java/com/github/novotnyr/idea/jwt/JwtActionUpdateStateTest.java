@@ -3,7 +3,7 @@ package com.github.novotnyr.idea.jwt;
 import com.github.novotnyr.idea.jwt.action.CreateScratchFileAction;
 import com.github.novotnyr.idea.jwt.core.Jwt;
 import com.github.novotnyr.idea.jwt.core.JwtFactory;
-import com.github.novotnyr.idea.jwt.core.JwtFormatIssue;
+import com.github.novotnyr.idea.jwt.core.JwtProblem;
 import com.github.novotnyr.idea.jwt.core.StringClaim;
 import com.github.novotnyr.idea.jwt.hs256.HS256SignatureContext;
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI;
@@ -245,9 +245,9 @@ public class JwtActionUpdateStateTest extends LightPlatformTestCase {
         JwtPanel panel = new JwtPanel(getProject(), scheduler);
         JPanel formatError = findComponentNamed(panel.getRootPanel(), "jwt.format.error", JPanel.class);
         try {
-            JwtFormatIssue issue = new JwtFormatIssue(
-                    JwtFormatIssue.Segment.SIGNATURE, JwtFormatIssue.Reason.INVALID_BASE64URL);
-            panel.setFormatIssue(issue);
+            JwtProblem problem = new JwtProblem(
+                    JwtProblem.Segment.SIGNATURE, JwtProblem.Reason.INVALID_BASE64URL);
+            panel.setFormatProblem(problem);
             int newJwtTask = scheduler.taskCount() - 1;
             panel.setJwt(tokenWithClaim());
             scheduler.runTask(newJwtTask);
@@ -261,7 +261,7 @@ public class JwtActionUpdateStateTest extends LightPlatformTestCase {
             scheduler.runTask(resignTask);
             assertFalse(formatError.isVisible());
 
-            panel.setFormatIssue(issue);
+            panel.setFormatProblem(problem);
             int disposedTask = scheduler.taskCount() - 1;
             Disposer.dispose(panel);
             scheduler.runTask(disposedTask);

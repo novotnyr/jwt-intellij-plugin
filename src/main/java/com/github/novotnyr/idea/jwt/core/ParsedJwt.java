@@ -26,7 +26,7 @@ import java.util.Map;
  * the plugin display the original value and report a claim error.
  */
 record ParsedJwt(String token, String encodedHeader, String encodedPayload, String signature,
-                 ObjectNode header, ObjectNode payload, @Nullable JwtFormatIssue signatureFormatIssue) implements DecodedJWT {
+                 ObjectNode header, ObjectNode payload, @Nullable JwtProblem signatureProblem) implements DecodedJWT {
     @Override
     public String getToken() {
         return this.token;

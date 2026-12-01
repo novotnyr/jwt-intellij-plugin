@@ -11,14 +11,14 @@ import java.util.List;
 
 public class JwtTest {
     @Test
-    public void successfulResigningReplacesThePreviousSignatureFormatIssue() {
+    public void successfulResigningReplacesThePreviousSignatureProblem() {
         Jwt jwt = new Jwt("eyJhbGciOiJIUzI1NiJ9.e30.%");
-        Assert.assertTrue(jwt.getSignatureFormatIssue().isPresent());
+        Assert.assertTrue(jwt.getSignatureProblem().isPresent());
 
         jwt.setSignatureContext(new HS256SignatureContext("secret"));
         jwt.setPayloadClaim(new StringClaim("sub", "alice"));
 
-        Assert.assertTrue(jwt.getSignatureFormatIssue().isEmpty());
+        Assert.assertTrue(jwt.getSignatureProblem().isEmpty());
     }
 
     @Test
