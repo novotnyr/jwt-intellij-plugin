@@ -62,7 +62,7 @@ public class JwtExplorer extends SimpleToolWindowPanel implements Disposable {
                 JwtExplorer.this.jwtPanel.setJwt(jwt);
             } catch (JwtFormatException e) {
                 clearParsedJwt();
-                JwtExplorer.this.jwtPanel.setFormatIssue(e.issue());
+                JwtExplorer.this.jwtPanel.setFormatProblem(e.problem());
             }
         });
         this.jwtPanel.addJwtListener(evt -> {

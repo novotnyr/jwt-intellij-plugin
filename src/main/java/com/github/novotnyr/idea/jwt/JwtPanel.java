@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.github.novotnyr.idea.jwt.Configuration.TimestampFormat;
 import com.github.novotnyr.idea.jwt.action.AddClaimActionButtonController;
 import com.github.novotnyr.idea.jwt.core.Jwt;
-import com.github.novotnyr.idea.jwt.core.JwtFormatIssue;
+import com.github.novotnyr.idea.jwt.core.JwtProblem;
 import com.github.novotnyr.idea.jwt.core.NamedClaim;
 import com.github.novotnyr.idea.jwt.core.NumericDate;
 import com.github.novotnyr.idea.jwt.datatype.DataTypeRegistry;
@@ -591,7 +591,7 @@ public class JwtPanel implements Disposable {
     }
 
     private void onVerifySignatureButtonClick(@SuppressWarnings("unused") ActionEvent event) {
-        if (this.jwt.getSignatureFormatIssue().isPresent()) {
+        if (this.jwt.getSignatureProblem().isPresent()) {
             return;
         }
         RS256Panel rsaPanel = this.secretPanel instanceof RS256Panel panel ? panel : null;
@@ -788,7 +788,7 @@ public class JwtPanel implements Disposable {
         if (this.jwt.isEmpty()) {
             return "Paste a JWT";
         }
-        if (this.jwt.getSignatureFormatIssue().isPresent()) {
+        if (this.jwt.getSignatureProblem().isPresent()) {
             return "Fix the JWT signature format";
         }
         String algorithm = this.jwt.getAlgorithm();
@@ -836,7 +836,7 @@ public class JwtPanel implements Disposable {
 
     public void setJwt(Jwt jwt) {
         applyJwt(jwt, true);
-        setFormatIssue(jwt.getSignatureFormatIssue().orElse(null));
+        setFormatProblem(jwt.getSignatureProblem().orElse(null));
         if (!jwt.isEmpty()) {
             this.parsedTabs.setSelectedIndex(0);
         }
@@ -844,7 +844,7 @@ public class JwtPanel implements Disposable {
 
     public void clearParsedJwtKeepingSigningInput() {
         applyJwt(Jwt.EMPTY, false);
-        setFormatIssue(null);
+        setFormatProblem(null);
         if (this.secretPanel == this.unrecognizedSecretPanel) {
             this.unrecognizedSecretPanel.showUnsupportedAlgorithm(null);
         }
@@ -1061,17 +1061,17 @@ public class JwtPanel implements Disposable {
         }
     }
 
-    void setFormatIssue(@Nullable JwtFormatIssue issue) {
+    void setFormatProblem(@Nullable JwtProblem problem) {
         long generation = ++this.formatFeedbackGeneration;
         this.formatFeedbackScheduler.cancel();
         this.formatErrorMessage.setText("");
         this.formatErrorPanel.setVisible(false);
-        if (issue != null && !this.disposed) {
+        if (problem != null && !this.disposed) {
             this.formatFeedbackScheduler.schedule(FORMAT_FEEDBACK_DELAY_MILLIS, () -> {
                 if (this.disposed || generation != this.formatFeedbackGeneration) {
                     return;
                 }
-                this.formatErrorMessage.setText(issue.message());
+                this.formatErrorMessage.setText(problem.message());
                 this.formatErrorPanel.setVisible(true);
                 refreshFeedbackPanel();
             });
@@ -1348,7 +1348,7 @@ public class JwtPanel implements Disposable {
     public void dispose() {
         this.disposed = true;
         this.claimRefreshScheduler.cancel();
-        setFormatIssue(null);
+        setFormatProblem(null);
         dismissClaimErrorTooltip();
         this.secretPanel.removeSignatureContextChangedListener();
         this.secretPanels.clear();

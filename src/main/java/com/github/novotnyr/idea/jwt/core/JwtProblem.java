@@ -2,18 +2,18 @@ package com.github.novotnyr.idea.jwt.core;
 
 import java.util.Objects;
 
-public record JwtFormatIssue(Segment segment, Reason reason, String algorithm, int expectedSignatureLength) {
-    public JwtFormatIssue {
+public record JwtProblem(Segment segment, Reason reason, String algorithm, int expectedSignatureLength) {
+    public JwtProblem {
         Objects.requireNonNull(segment);
         Objects.requireNonNull(reason);
     }
 
-    public JwtFormatIssue(Segment segment, Reason reason) {
+    public JwtProblem(Segment segment, Reason reason) {
         this(segment, reason, null, 0);
     }
 
-    public static JwtFormatIssue invalidSignatureLength(String algorithm, int expectedLength) {
-        return new JwtFormatIssue(Segment.SIGNATURE, Reason.INVALID_SIGNATURE_LENGTH, algorithm, expectedLength);
+    public static JwtProblem invalidSignatureLength(String algorithm, int expectedLength) {
+        return new JwtProblem(Segment.SIGNATURE, Reason.INVALID_SIGNATURE_LENGTH, algorithm, expectedLength);
     }
 
     public String message() {

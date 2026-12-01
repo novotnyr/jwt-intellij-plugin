@@ -87,7 +87,7 @@ public class CreateScratchFileActionTest extends LightPlatformTestCase {
         assertTrue("The test payload must exercise Base64URL-only characters",
                 encodedPayload.contains("-") || encodedPayload.contains("_"));
         Jwt jwt = new Jwt(encodedHeader + "." + encodedPayload + ".%");
-        assertTrue(jwt.getSignatureFormatIssue().isPresent());
+        assertTrue(jwt.getSignatureProblem().isPresent());
         CreateScratchFileAction action = new CreateScratchFileAction() {
             @Override
             protected Jwt getJwt() {
