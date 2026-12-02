@@ -238,6 +238,7 @@ public class JwtPanel implements Disposable {
         configureSignatureResultPanel();
         createUIComponents();
 
+        this.parsedTabs.setName("jwt.parsed.tabs");
         this.claimsTable.setName(Constants.CLAIMS_TABLE_NAME);
 
         initializeClaimsTableModel(this.claimsTable);
