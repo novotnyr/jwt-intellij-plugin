@@ -55,6 +55,18 @@ For a local ZIP, download it from [GitHub Releases](https://github.com/novotnyr/
 2. Select the tab named for the token's algorithm (for example, **HS256** or **RS256**) and enter the matching secret or public key, then select **Verify Signature** in the top toolbar to check its signature. The button stays visible beside the toolbar actions; when disabled, its tooltip and accessible description explain what is needed. The signature result appears above the tabs, while time claims are checked automatically.
 3. To edit and re-sign a token, provide the shared secret for HS256 or HS384, or only the private key for RS256, and use the controls above the payload table. Use **New JWT** to create a token from scratch with the same signing requirements.
 
+## UI tests
+
+The Starter/Driver UI test runs the M8 encoded-token and unsupported-algorithm scenario in a disposable project:
+
+```shell
+./gradlew testUi --tests 'com.github.novotnyr.idea.jwt.JwtUiTest'
+```
+
+The test starts an IntelliJ IDEA 2024.3 instance with this plugin. Run it in an unlocked graphical desktop session and leave the test window in the foreground. The regular `./gradlew test` suite does not launch this instance.
+
+If an XPath query fails, open the Remote Driver hierarchy URL printed in the test log while the IDE is running. Inspect the actual attributes: Reset exposes the accessible name `Reset`, not its tooltip description. The input placeholder and claims-table cells are not separate XPath nodes. The test reads the placeholder from Swing and uses Driver's table fixture to find the `sub` cell.
+
 ## Screenshots
 
 The screenshots show the earlier layout, before signing inputs moved into the algorithm-named tab.

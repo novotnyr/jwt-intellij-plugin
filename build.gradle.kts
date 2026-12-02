@@ -3,6 +3,7 @@ import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
     id("java")
+    id("org.jetbrains.kotlin.jvm") version "2.4.21"
     id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
@@ -24,6 +25,8 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk18on:1.83")
 
     testImplementation("junit:junit:4.13.2")
+    testUiImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testUiRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     intellijPlatform {
         intellijIdeaCommunity("2024.3")
@@ -51,6 +54,10 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
     }
+}
+
+tasks.named<Test>("testUi") {
+    systemProperty("allure.results.directory", layout.buildDirectory.dir("allure-results/testUi").get().asFile)
 }
 
 intellijPlatformTesting {

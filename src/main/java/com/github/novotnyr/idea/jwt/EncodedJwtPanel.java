@@ -32,6 +32,7 @@ public class EncodedJwtPanel extends JPanel {
     public EncodedJwtPanel() {
         super(new BorderLayout());
 
+        this.encodedJwtTextArea.setName("jwt.encoded.input");
         add(this.encodedJwtTextAreaScrollPane, BorderLayout.CENTER);
 
         this.encodedJwtTextArea.getEmptyText().setText("Paste or type JWT here");
