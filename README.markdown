@@ -57,7 +57,7 @@ For a local ZIP, download it from [GitHub Releases](https://github.com/novotnyr/
 
 ## UI tests
 
-The Starter/Driver UI tests cover JWT settings and key-file validation, new-token dialog drafts, encoded-token highlighting, and scratch-file focus and formatting in disposable projects:
+The Starter/Driver UI tests cover the [live IDE scenarios](src/test/doc/test-scenarios.md) in disposable projects, including key and secret handling, claim editing, clipboard history, scratch files, and dynamic plugin reload:
 
 ```shell
 ./gradlew testUi --tests 'com.github.novotnyr.idea.jwt.*UiTest'

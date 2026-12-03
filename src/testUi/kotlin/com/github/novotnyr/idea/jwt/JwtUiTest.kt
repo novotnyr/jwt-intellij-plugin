@@ -5,7 +5,9 @@ import com.intellij.driver.client.Remote
 import com.intellij.driver.client.utility
 import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.Project
+import com.intellij.driver.sdk.ToolWindowManager
 import com.intellij.driver.sdk.getOpenProjects
+import com.intellij.driver.sdk.getPlugin
 import com.intellij.driver.sdk.invokeAction
 import com.intellij.driver.sdk.ui.components.IdeaFrameUI
 import com.intellij.driver.sdk.ui.components.JTableUiComponent
@@ -19,6 +21,7 @@ import com.intellij.driver.sdk.ui.components.ideFrame
 import com.intellij.driver.sdk.ui.components.list
 import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
 import com.intellij.driver.sdk.ui.components.projectIdeFrame
+import com.intellij.driver.sdk.ui.components.settingsDialog
 import com.intellij.driver.sdk.ui.components.table
 import com.intellij.driver.sdk.ui.components.tree
 import com.intellij.driver.sdk.ui.remote.Component
@@ -56,6 +59,68 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun projectCloseAndDynamicPluginReload(@TempDir tempProject: Path) {
+        val projectA = Files.createDirectory(tempProject.resolve("jwt-close-project-a"))
+        val projectB = Files.createDirectory(tempProject.resolve("jwt-close-project-b"))
+        Files.writeString(projectB.resolve("README.md"), "# Surviving JWT UI test project")
+        val (publicKeyFile, privateKeyFile) = writeRsaKeys(tempProject.resolve("keys"))
+        val publicPem = Files.readString(publicKeyFile)
+        val privatePem = Files.readString(privateKeyFile)
+        val rsaToken = rs256Token("{\"sub\":\"before close\"}", privatePem)
+
+        withJwtIde("project-close-and-dynamic-plugin-reload", projectA) {
+            val frameA = this
+            val explorerA = frameA.openJwtExplorer()
+            explorerA.createHs256Token("closed-project-secret")
+            explorerA.verifySignature("Signature verified")
+
+            driver.openInNewFrame(projectB)
+            driver.projectIdeFrame(projectB.fileName.toString()) {
+                val frameB = this
+                val survivingProject = requireNotNull(frameB.project)
+                val explorerB = frameB.openJwtExplorer()
+                explorerB.encodedInput().replaceText(rsaToken)
+                explorerB.x { byVisibleText("RS256") }.click()
+                explorerB.rsaPublicKey().replaceRsaText(publicPem)
+                explorerB.rsaPrivateKey().replaceRsaText(privatePem)
+                explorerB.verifySignature("Signature verified")
+
+                frameA.toFront()
+                driver.invokeAction("CloseProject", now = false, component = frameA.component)
+                waitFor("Only the RSA project remains open") {
+                    driver.getOpenProjects().singleOrNull()?.getName() == projectB.fileName.toString()
+                }
+                frameB.toFront()
+                assertEquals(rsaToken, explorerB.encodedInput().text())
+                explorerB.x { byVisibleText("Payload") }.click()
+                val claims = explorerB.table { byAttribute("name", "claimsTable") }
+                claims.doubleClickCell(claims.rowForClaim("sub"), 0)
+                val dialog = driver.ui.dialog(title = "Edit JWT Claim")
+                dialog.x { byAttribute("name", "jwt.claim.value") }.replaceFieldText("after close")
+                dialog.x { byAccessibleName("OK") }.click()
+                dialog.waitNotFound()
+                waitFor("Surviving project re-signed the claim") { explorerB.encodedInput().text() != rsaToken }
+                assertEquals("after close", claims.claimValue("sub"))
+                explorerB.verifySignature("Signature verified")
+
+                val pluginId = "com.github.novotnyr.jwt-intellij-plugin"
+                assertTrue(driver.getPlugin(pluginId)?.isEnabled() == true)
+                frameB.setJwtPluginEnabled(false)
+                waitFor("JWT unloaded and its tool window unregistered without a restart", 30.seconds) {
+                    driver.getPlugin(pluginId)?.isEnabled() != true && !driver.hasJwtToolWindow(survivingProject)
+                }
+                frameB.setJwtPluginEnabled(true)
+                waitFor("JWT reloaded and its tool window registered without a restart", 30.seconds) {
+                    driver.getPlugin(pluginId)?.isEnabled() == true && driver.hasJwtToolWindow(survivingProject)
+                }
+                val reloadedExplorer = frameB.openJwtExplorer()
+                assertEquals("", reloadedExplorer.encodedInput().text())
+                reloadedExplorer.createHs256Token("reloaded-plugin-secret")
+                reloadedExplorer.verifySignature("Signature verified")
+            }
+        }
+    }
     @Test
     fun signingTabsVerificationGuidanceAndReadOnlyClaims(@TempDir tempProject: Path) {
         val (publicKeyFile, privateKeyFile) = writeRsaKeys(tempProject)
@@ -743,12 +808,55 @@ private fun IdeaFrameUI.openJwtExplorer(): UiComponent {
     return x { byType("com.github.novotnyr.idea.jwt.JwtExplorer") }
 }
 
+private fun IdeaFrameUI.setJwtPluginEnabled(enabled: Boolean) {
+    driver.invokeAction("ShowSettings", now = false, component = component)
+    val settings = driver.ui.settingsDialog()
+    settings.openTreeSettingsSection("Plugins", fullMatch = false)
+    settings.installedTab.click()
+    settings.searchPluginTextField.replaceFieldText("JWT")
+    val plugin = settings.x("//div[@class='ListPluginComponent'][./div[@text='JWT (JSON Web Token) Analyzer']]")
+    val checkbox = plugin.x { byType("com.intellij.ide.plugins.newui.ListPluginComponent\$2") }
+    waitFor("Installed JWT plugin checkbox is ready") {
+        checkbox.onEdt(SwingCheckBox::class) { isShowing() && isEnabled() }
+    }
+    checkbox.onEdt(SwingCheckBox::class) {
+        assertEquals(!enabled, isSelected())
+        doClick(0)
+    }
+    waitFor("Installed JWT plugin checkbox changed") {
+        checkbox.onEdt(SwingCheckBox::class) { isSelected() } == enabled
+    }
+    settings.x { byAccessibleName("OK") }.click()
+    settings.waitNotFound()
+}
+
+private fun Driver.hasJwtToolWindow(project: Project): Boolean = withContext(OnDispatcher.EDT) {
+    utility<ToolWindowManager>().getInstance(project).getToolWindow("JWT") != null
+}
+
+@Remote("javax.swing.JCheckBox")
+private interface SwingCheckBox {
+    fun isShowing(): Boolean
+    fun isEnabled(): Boolean
+    fun isSelected(): Boolean
+    fun doClick(pressTime: Int)
+}
+
 private fun Driver.openInNewFrame(path: Path) {
-    requireNotNull(utility<ProjectOpening>().openOrImport(path.toString(), null, true))
+    val fixturePath = path.toRealPath().toString()
+    // Only trust the generated fixture in this test's disposable IDE configuration.
+    utility<TrustedProjectPaths>().getInstance().addTrustedPath(fixturePath)
+    requireNotNull(utility<ProjectOpening>().openOrImport(fixturePath, null, true))
     waitFor("Two initialized projects") {
         val projects = getOpenProjects()
         projects.size == 2 && projects.all { it.isInitialized() }
     }
+}
+
+@Remote("com.intellij.ide.impl.TrustedPathsSettings")
+private interface TrustedProjectPaths {
+    fun getInstance(): TrustedProjectPaths
+    fun addTrustedPath(path: String)
 }
 
 @Remote("com.intellij.ide.impl.ProjectUtil")
