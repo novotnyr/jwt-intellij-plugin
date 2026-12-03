@@ -57,13 +57,13 @@ For a local ZIP, download it from [GitHub Releases](https://github.com/novotnyr/
 
 ## UI tests
 
-The Starter/Driver UI test runs the M8 encoded-token and unsupported-algorithm scenario in a disposable project:
+The Starter/Driver UI tests cover M8 (encoded-token highlighting and unsupported algorithms) and M9 (scratch-file focus and formatting) in disposable projects:
 
 ```shell
 ./gradlew testUi --tests 'com.github.novotnyr.idea.jwt.JwtUiTest'
 ```
 
-The test starts an IntelliJ IDEA 2024.3 instance with this plugin. Run it in an unlocked graphical desktop session and leave the test window in the foreground. The regular `./gradlew test` suite does not launch this instance.
+The tests start IntelliJ IDEA 2024.3 instances with this plugin. Run them in an unlocked graphical desktop session and leave the test window in the foreground. The regular `./gradlew test` suite does not launch these instances.
 
 If an XPath query fails, open the Remote Driver hierarchy URL printed in the test log while the IDE is running. Inspect the actual attributes: Reset exposes the accessible name `Reset`, not its tooltip description. The input placeholder and claims-table cells are not separate XPath nodes. The test reads the placeholder from Swing and uses Driver's table fixture to find the `sub` cell.
 
