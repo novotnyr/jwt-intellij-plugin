@@ -26,11 +26,89 @@ import kotlin.reflect.KClass
 import kotlin.time.Duration.Companion.minutes
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun m3NewTokenDraftsAndAcceptance(@TempDir tempProject: Path) {
+        Files.writeString(tempProject.resolve("README.md"), "# Temporary JWT UI test project")
+
+        Starter.newContext(
+            testName = "m3-new-token-drafts-and-acceptance",
+            testCase = TestCase(IdeProductProvider.IC, LocalProjectInfo(tempProject)).withVersion("2024.3")
+        ).apply {
+            PluginConfigurator(this).installPluginFromPath(Path.of(requireNotNull(System.getProperty("path.to.build.plugin"))))
+        }.runIdeWithDriver(runTimeout = 3.minutes).useDriverAndCloseIde {
+            waitForIndicators(1.minutes)
+            ideFrame {
+                invokeAction("ActivateJWTToolWindow")
+
+                val jwtExplorer = x { byType("com.github.novotnyr.idea.jwt.JwtExplorer") }
+                val encodedInput = jwtExplorer.x { byAttribute("name", "jwt.encoded.input") }
+                val originalToken = jwtToken("{\"sub\":\"original\"}")
+                encodedInput.replaceText(originalToken)
+                jwtExplorer.x { byVisibleText("HS256") }.click()
+                jwtExplorer.x { byType("javax.swing.JTextField") }.replaceFieldText("window-secret")
+
+                jwtExplorer.x { byAccessibleName("New JWT") }.click()
+                val canceledDialog = driver.ui.dialog(title = "New JWT")
+                val canceledAlgorithm = canceledDialog.x { byType("javax.swing.JComboBox") }
+                val canceledSecret = canceledDialog.x { byType("javax.swing.JTextField") }
+                assertEquals("HS256", canceledAlgorithm.selectedItem())
+                assertEquals("", canceledSecret.fieldText())
+                canceledSecret.replaceFieldText("draft-256")
+                canceledAlgorithm.selectItem("HS384")
+                val hs384DraftSecret = canceledDialog.x { byType("javax.swing.JTextField") }
+                assertEquals("", hs384DraftSecret.fieldText())
+                hs384DraftSecret.replaceFieldText("draft-384")
+                canceledAlgorithm.selectItem("HS256")
+                assertEquals("draft-256", canceledDialog.x { byType("javax.swing.JTextField") }.fieldText())
+                canceledDialog.x { byAccessibleName("Cancel") }.click()
+                canceledDialog.waitNotFound()
+
+                assertEquals(originalToken, encodedInput.text())
+                jwtExplorer.x { byVisibleText("HS256") }.click()
+                assertEquals("window-secret", jwtExplorer.x { byType("javax.swing.JTextField") }.fieldText())
+
+                jwtExplorer.x { byAccessibleName("New JWT") }.click()
+                val acceptedDialog = driver.ui.dialog(title = "New JWT")
+                val acceptedAlgorithm = acceptedDialog.x { byType("javax.swing.JComboBox") }
+                assertEquals("HS256", acceptedAlgorithm.selectedItem())
+                val acceptedSecret = acceptedDialog.x { byType("javax.swing.JTextField") }
+                assertEquals("", acceptedSecret.fieldText())
+                acceptedSecret.replaceFieldText("accepted-256")
+                acceptedDialog.x { byAccessibleName("OK") }.click()
+                acceptedDialog.waitNotFound()
+
+                val acceptedHs256Token = encodedInput.text()
+                assertNotEquals(originalToken, acceptedHs256Token)
+                jwtExplorer.x { byVisibleText("HS256") }.click()
+                assertEquals("accepted-256", jwtExplorer.x { byType("javax.swing.JTextField") }.fieldText())
+                jwtExplorer.x { byAttribute("name", "jwt.verifySignature.button") }.click()
+                jwtExplorer.x { byAttribute("name", "jwt.signature.message") }.waitContainsText("Signature verified")
+
+                jwtExplorer.x { byAccessibleName("New JWT") }.click()
+                val hs384Dialog = driver.ui.dialog(title = "New JWT")
+                hs384Dialog.x { byType("javax.swing.JComboBox") }.selectItem("HS384")
+                hs384Dialog.x { byType("javax.swing.JTextField") }.replaceFieldText("accepted-384")
+                hs384Dialog.x { byAccessibleName("OK") }.click()
+                hs384Dialog.waitNotFound()
+                val acceptedHs384Token = encodedInput.text()
+                assertNotEquals(acceptedHs256Token, acceptedHs384Token)
+
+                encodedInput.replaceText(acceptedHs256Token)
+                jwtExplorer.x { byVisibleText("HS256") }.click()
+                assertEquals("accepted-256", jwtExplorer.x { byType("javax.swing.JTextField") }.fieldText())
+                encodedInput.replaceText(acceptedHs384Token)
+                jwtExplorer.x { byVisibleText("HS384") }.click()
+                assertEquals("accepted-384", jwtExplorer.x { byType("javax.swing.JTextField") }.fieldText())
+            }
+        }
+    }
+
     @Test
     fun m8EncodedJwtHighlightAndUnsupportedAlgorithm(@TempDir tempProject: Path) {
         Files.writeString(tempProject.resolve("README.md"), "# Temporary JWT UI test project")
@@ -193,6 +271,14 @@ private fun UiComponent.replaceText(text: String) = onEdt(SwingEncodedInput::cla
 
 private fun UiComponent.text(): String = onEdt(SwingEncodedInput::class) { getText() }
 
+private fun UiComponent.replaceFieldText(text: String) = onEdt(SwingTextField::class) { setText(text) }
+
+private fun UiComponent.fieldText(): String = onEdt(SwingTextField::class) { getText() }
+
+private fun UiComponent.selectItem(item: String) = onEdt(SwingComboBox::class) { setSelectedItem(item) }
+
+private fun UiComponent.selectedItem(): String? = onEdt(SwingComboBox::class) { getSelectedItem() as? String }
+
 private fun UiComponent.placeholderText(): String = onEdt(SwingEncodedInput::class) { getEmptyText().getText() }
 
 private fun UiComponent.assertPayloadHighlight(token: String) {
@@ -222,6 +308,18 @@ private interface SwingEncodedInput {
     fun setText(text: String)
     fun getEmptyText(): SwingStatusText
     fun getHighlighter(): SwingHighlighter
+}
+
+@Remote("javax.swing.JTextField")
+private interface SwingTextField {
+    fun getText(): String
+    fun setText(text: String)
+}
+
+@Remote("javax.swing.JComboBox")
+private interface SwingComboBox {
+    fun getSelectedItem(): Any?
+    fun setSelectedItem(item: Any?)
 }
 
 @Remote("com.intellij.util.ui.StatusText")
