@@ -35,6 +35,46 @@ import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
     @Test
+    fun rsaDefaultsRefreshPreservesLocalEdits(@TempDir tempProject: Path) {
+        val pairA = writeRsaKeys(tempProject.resolve("pair-a"))
+        val pairB = writeRsaKeys(tempProject.resolve("pair-b"))
+        val publicA = Files.readString(pairA.first).trim()
+        val privateA = Files.readString(pairA.second).trim()
+        val publicB = Files.readString(pairB.first).trim()
+        val privateB = Files.readString(pairB.second).trim()
+
+        withJwtIde("rsa-defaults-refresh", tempProject) {
+            saveRsaKeyPaths(pairA)
+            val explorer = openJwtExplorer()
+            val input = explorer.x { byAttribute("name", "jwt.encoded.input") }
+            val newJwt = explorer.openNewJwt("RS256")
+            newJwt.waitForRsaKeyText(publicA, privateA)
+            newJwt.x { byAccessibleName("OK") }.click()
+            newJwt.waitNotFound()
+            val token = input.text()
+            assertEquals("RS256", tokenAlgorithm(token))
+
+            explorer.x { byAccessibleName("Reset") }.click()
+            input.replaceText(token)
+            explorer.x { byVisibleText("RS256") }.click()
+            explorer.waitForRsaKeyText(publicA, privateA)
+
+            saveRsaKeyPaths(pairB)
+            explorer.waitForRsaKeyText(publicB, privateB)
+            val localDraft = "local public key draft"
+            explorer.rsaPublicKey().replaceRsaText(localDraft)
+            saveRsaKeyPaths(pairA)
+
+            val freshDialog = explorer.openNewJwt("RS256")
+            freshDialog.waitForRsaKeyText(publicA, privateA)
+            freshDialog.x { byAccessibleName("Cancel") }.click()
+            freshDialog.waitNotFound()
+            assertEquals(localDraft, explorer.rsaPublicKey().rsaText())
+            assertEquals(privateB, explorer.rsaPrivateKey().rsaText().trim())
+            assertEquals(token, input.text())
+        }
+    }
+    @Test
     fun rsaDefaultsAndMalformedKeys(@TempDir tempProject: Path) {
         val keys = writeRsaKeys(tempProject)
         val publicPem = Files.readString(keys.first).trim()
@@ -350,6 +390,14 @@ private fun tokenAlgorithm(token: String): String {
 private fun UiComponent.rsaPublicKey() = x { byAttribute("name", "jwt.rs256.publicKey") }
 
 private fun UiComponent.rsaPrivateKey() = x { byAttribute("name", "jwt.rs256.privateKey") }
+
+private fun UiComponent.waitForRsaKeyText(publicKey: String, privateKey: String) {
+    val publicField = rsaPublicKey()
+    val privateField = rsaPrivateKey()
+    waitFor("Expected RSA key pair loaded") {
+        publicField.rsaText().trim() == publicKey && privateField.rsaText().trim() == privateKey
+    }
+}
 
 private fun UiComponent.rsaText(): String = onEdt(RsaEditorTextField::class) { getText() }
 
