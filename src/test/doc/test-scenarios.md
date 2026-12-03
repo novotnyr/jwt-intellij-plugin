@@ -54,14 +54,14 @@ These scenarios exercise live IDE behavior that the automated tests and Plugin V
 
 ### M4. RS256 defaults and malformed-key errors
 
-- [ ] Pass
+- [x] Automated by `JwtUiTest.rsaDefaultsAndMalformedKeys`
 
 1. With pair A saved in project A's **Tools → JWT** settings, open **New JWT** and select **RS256**. Allow the public and private fields to populate from the configured files.
-2. Replace the public field with `not a PEM` and choose **OK**. Correct it, replace the private field with `not a PEM`, and choose **OK** again.
-3. Restore both fields from pair A and choose **OK**. Wait for the worker operation to finish, then select **RS256** and choose **Verify Signature**.
+2. Replace the private field with `not a PEM` and choose **OK**.
+3. Restore the private key and choose **OK**. In the **RS256** tab, enter `not a PEM` in the public field and choose **Verify Signature**. Restore the public key and verify again.
 4. Reopen **New JWT**, select RS256, edit a key field, and choose **Cancel**. Check that the existing tool-window key text and token remain unchanged.
 
-**Expected:** Each malformed key keeps the dialog open and shows an error on the corresponding field. Correct keys produce an RS256 JWT that validates. Cancel does not alter the tool window. Key loading and signing do not freeze the IDE.
+**Expected:** A malformed private key keeps the signing dialog open and shows an error. A malformed public key produces a verification error in the tool window, not a signing error. Correct keys produce an RS256 JWT that validates. Cancel does not alter the tool window. Key loading and signing do not freeze the IDE.
 
 ### M5. RSA settings refresh respects local edits
 

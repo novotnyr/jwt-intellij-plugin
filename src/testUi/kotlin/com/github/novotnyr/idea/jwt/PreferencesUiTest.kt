@@ -3,6 +3,7 @@ package com.github.novotnyr.idea.jwt
 import com.intellij.driver.client.Remote
 import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.invokeAction
+import com.intellij.driver.sdk.ui.components.IdeaFrameUI
 import com.intellij.driver.sdk.ui.components.UiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitNotFound
 import com.intellij.driver.sdk.ui.components.ideFrame
@@ -41,11 +42,6 @@ class PreferencesUiTest {
         }.runIdeWithDriver(runTimeout = 3.minutes).useDriverAndCloseIde {
             waitForIndicators(1.minutes)
             ideFrame {
-                fun openJwtSettings(): UiComponent {
-                    invokeAction("ShowSettings", now = false)
-                    return driver.ui.settingsDialog().also { it.openTreeSettingsSection("Tools", "JWT") }
-                }
-
                 fun dismissSettings(settings: UiComponent) {
                     settings.x { byAccessibleName("Cancel") }.click()
                     settings.waitNotFound()
@@ -109,7 +105,25 @@ class PreferencesUiTest {
     }
 }
 
-private fun writeRsaKeys(directory: Path): Pair<Path, Path> {
+internal fun IdeaFrameUI.openJwtSettings(): UiComponent {
+    driver.invokeAction("ShowSettings", now = false, component = component)
+    return driver.ui.settingsDialog().also { it.openTreeSettingsSection("Tools", "JWT") }
+}
+
+internal fun IdeaFrameUI.saveRsaKeyPaths(keys: Pair<Path, Path>) {
+    val settings = openJwtSettings()
+    settings.x { byAttribute("name", "jwt.preferences.rs256.publicKeyFile") }.replacePath(keys.first.toString())
+    settings.x { byAttribute("name", "jwt.preferences.rs256.privateKeyFile") }.replacePath(keys.second.toString())
+    val apply = settings.x { byAccessibleName("Apply") }
+    waitFor("Apply enabled for new RSA key paths") { apply.isEnabled() }
+    apply.click()
+    waitFor("RSA key paths saved") { !apply.isEnabled() }
+    settings.x { byAccessibleName("OK") }.click()
+    settings.waitNotFound()
+}
+
+internal fun writeRsaKeys(directory: Path): Pair<Path, Path> {
+    Files.createDirectories(directory)
     val generator = KeyPairGenerator.getInstance("RSA")
     generator.initialize(2048)
     val keyPair = generator.generateKeyPair()

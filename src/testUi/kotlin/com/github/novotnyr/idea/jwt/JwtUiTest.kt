@@ -3,6 +3,7 @@ package com.github.novotnyr.idea.jwt
 import com.intellij.driver.client.Remote
 import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.invokeAction
+import com.intellij.driver.sdk.ui.components.IdeaFrameUI
 import com.intellij.driver.sdk.ui.components.UiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitNotFound
 import com.intellij.driver.sdk.ui.components.codeEditor
@@ -12,6 +13,7 @@ import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
 import com.intellij.driver.sdk.ui.components.table
 import com.intellij.driver.sdk.ui.components.tree
 import com.intellij.driver.sdk.ui.ui
+import com.intellij.driver.sdk.waitFor
 import com.intellij.driver.sdk.waitForIndicators
 import com.intellij.ide.starter.driver.engine.runIdeWithDriver
 import com.intellij.ide.starter.ide.IdeProductProvider
@@ -32,6 +34,59 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun rsaDefaultsAndMalformedKeys(@TempDir tempProject: Path) {
+        val keys = writeRsaKeys(tempProject)
+        val publicPem = Files.readString(keys.first).trim()
+        val privatePem = Files.readString(keys.second).trim()
+
+        withJwtIde("rsa-defaults-and-malformed-keys", tempProject) {
+            saveRsaKeyPaths(keys)
+            val explorer = openJwtExplorer()
+            val encodedInput = explorer.x { byAttribute("name", "jwt.encoded.input") }
+            val dialog = explorer.openNewJwt("RS256")
+            waitFor("Configured RSA keys loaded in New JWT") {
+                dialog.rsaPublicKey().rsaText().trim() == publicPem && dialog.rsaPrivateKey().rsaText().trim() == privatePem
+            }
+
+            val ok = dialog.x { byAccessibleName("OK") }
+            val dialogPrivateKey = dialog.rsaPrivateKey()
+            dialogPrivateKey.replaceRsaText("not a PEM")
+            ok.click()
+            waitFor("Malformed private key marked on its field") { dialogPrivateKey.rsaOutline() == "error" }
+            assertNotEquals("error", dialog.rsaPublicKey().rsaOutline())
+            assertEquals("", encodedInput.text())
+
+            dialogPrivateKey.replaceRsaText(privatePem)
+            waitFor("New JWT ready to retry signing") { ok.isEnabled() }
+            ok.click()
+            dialog.waitNotFound()
+            val token = encodedInput.text()
+            assertEquals("RS256", tokenAlgorithm(token))
+            explorer.x { byVisibleText("RS256") }.click()
+            val publicKey = explorer.rsaPublicKey()
+            val privateKey = explorer.rsaPrivateKey()
+            val acceptedPublicText = publicKey.rsaText()
+            val acceptedPrivateText = privateKey.rsaText()
+            val verify = explorer.x { byAttribute("name", "jwt.verifySignature.button") }
+            val status = explorer.x { byAttribute("name", "jwt.signature.message") }
+            publicKey.replaceRsaText("not a PEM")
+            verify.click()
+            status.waitContainsText("Signature verification failed: Unable to parse RSA public key")
+            publicKey.replaceRsaText(acceptedPublicText)
+            verify.click()
+            status.waitContainsText("Signature verified")
+
+            val canceled = explorer.openNewJwt("RS256")
+            waitFor("Configured keys loaded in the new dialog") { canceled.rsaPrivateKey().rsaText().trim() == privatePem }
+            canceled.rsaPrivateKey().replaceRsaText("canceled draft")
+            canceled.x { byAccessibleName("Cancel") }.click()
+            canceled.waitNotFound()
+            assertEquals(token, encodedInput.text())
+            assertEquals(acceptedPublicText, publicKey.rsaText())
+            assertEquals(acceptedPrivateText, privateKey.rsaText())
+        }
+    }
     @Test
     fun m3NewTokenDraftsAndAcceptance(@TempDir tempProject: Path) {
         Files.writeString(tempProject.resolve("README.md"), "# Temporary JWT UI test project")
@@ -260,6 +315,53 @@ class JwtUiTest {
             }
         }
     }
+}
+
+private fun withJwtIde(testName: String, project: Path, test: IdeaFrameUI.() -> Unit) {
+    Files.writeString(project.resolve("README.md"), "# Temporary JWT UI test project")
+    Starter.newContext(
+        testName = testName,
+        testCase = TestCase(IdeProductProvider.IC, LocalProjectInfo(project)).withVersion("2024.3")
+    ).apply {
+        PluginConfigurator(this).installPluginFromPath(Path.of(requireNotNull(System.getProperty("path.to.build.plugin"))))
+    }.runIdeWithDriver(runTimeout = 3.minutes).useDriverAndCloseIde {
+        waitForIndicators(1.minutes)
+        ideFrame(test)
+    }
+}
+
+private fun IdeaFrameUI.openJwtExplorer(): UiComponent {
+    driver.invokeAction("ActivateJWTToolWindow", component = component)
+    return x { byType("com.github.novotnyr.idea.jwt.JwtExplorer") }
+}
+
+private fun UiComponent.openNewJwt(algorithm: String): UiComponent {
+    x { byAccessibleName("New JWT") }.click()
+    return driver.ui.dialog(title = "New JWT").also { dialog ->
+        dialog.x { byType("javax.swing.JComboBox") }.selectItem(algorithm)
+    }
+}
+
+private fun tokenAlgorithm(token: String): String {
+    val header = Base64.getUrlDecoder().decode(token.substringBefore('.')).decodeToString()
+    return requireNotNull(Regex("\"alg\"\\s*:\\s*\"([^\"]+)\"").find(header)).groupValues[1]
+}
+
+private fun UiComponent.rsaPublicKey() = x { byAttribute("name", "jwt.rs256.publicKey") }
+
+private fun UiComponent.rsaPrivateKey() = x { byAttribute("name", "jwt.rs256.privateKey") }
+
+private fun UiComponent.rsaText(): String = onEdt(RsaEditorTextField::class) { getText() }
+
+private fun UiComponent.rsaOutline(): String? = onEdt(RsaEditorTextField::class) { getClientProperty("JComponent.outline") as? String }
+
+private fun UiComponent.replaceRsaText(text: String) = onEdt(RsaEditorTextField::class) { setText(text) }
+
+@Remote("com.intellij.ui.EditorTextField")
+private interface RsaEditorTextField {
+    fun getText(): String
+    fun setText(text: String)
+    fun getClientProperty(key: Any): Any?
 }
 
 private fun jwtToken(payload: String): String {

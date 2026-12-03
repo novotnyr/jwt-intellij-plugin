@@ -33,11 +33,13 @@ public class RS256Panel extends SecretPanel {
     public RS256Panel(Project project) {
         // These EditorTextField constructors create PSI documents for paste preprocessing.
         this.publicKeyEditorTextField = new EditorTextField(project, FileTypes.PLAIN_TEXT);
+        this.publicKeyEditorTextField.setName("jwt.rs256.publicKey");
         this.publicKeyEditorTextField.setOneLineMode(false);
         this.publicKeyEditorTextField.setDisposedWith(this);
         RsaKeyPastePreProcessor.mark(this.publicKeyEditorTextField.getDocument());
 
         this.privateKeyEditorTextField = new EditorTextField(project, FileTypes.PLAIN_TEXT);
+        this.privateKeyEditorTextField.setName("jwt.rs256.privateKey");
         this.privateKeyEditorTextField.setOneLineMode(false);
         this.privateKeyEditorTextField.setDisposedWith(this);
         RsaKeyPastePreProcessor.mark(this.privateKeyEditorTextField.getDocument());
