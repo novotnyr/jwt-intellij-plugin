@@ -5,9 +5,12 @@ import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.invokeAction
 import com.intellij.driver.sdk.ui.components.UiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitNotFound
+import com.intellij.driver.sdk.ui.components.codeEditor
 import com.intellij.driver.sdk.ui.components.dialog
 import com.intellij.driver.sdk.ui.components.ideFrame
+import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
 import com.intellij.driver.sdk.ui.components.table
+import com.intellij.driver.sdk.ui.components.tree
 import com.intellij.driver.sdk.ui.ui
 import com.intellij.driver.sdk.waitForIndicators
 import com.intellij.ide.starter.driver.engine.runIdeWithDriver
@@ -18,6 +21,7 @@ import com.intellij.ide.starter.project.LocalProjectInfo
 import com.intellij.ide.starter.runner.Starter
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import kotlin.reflect.KClass
 import kotlin.time.Duration.Companion.minutes
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -101,6 +105,88 @@ class JwtUiTest {
             }
         }
     }
+
+    @Test
+    fun m9ScratchFileFocusAndFormatting(@TempDir tempProject: Path) {
+        Files.writeString(tempProject.resolve("README.md"), "# Temporary JWT UI test project")
+        val unrelatedText = "{\"untouched\":true}"
+        Files.writeString(tempProject.resolve("unrelated.json"), unrelatedText)
+        val codeStyles = tempProject.resolve(".idea/codeStyles")
+        Files.createDirectories(codeStyles)
+        Files.writeString(
+            codeStyles.resolve("codeStyleConfig.xml"),
+            """
+                <component name="ProjectCodeStyleConfiguration">
+                  <state><option name="USE_PER_PROJECT_SETTINGS" value="true" /></state>
+                </component>
+            """.trimIndent()
+        )
+        Files.writeString(
+            codeStyles.resolve("Project.xml"),
+            """
+                <component name="ProjectCodeStyleConfiguration">
+                  <code_scheme name="Project" version="173">
+                    <codeStyleSettings language="JSON">
+                      <indentOptions>
+                        <option name="INDENT_SIZE" value="4" />
+                        <option name="CONTINUATION_INDENT_SIZE" value="4" />
+                        <option name="TAB_SIZE" value="4" />
+                      </indentOptions>
+                    </codeStyleSettings>
+                  </code_scheme>
+                </component>
+            """.trimIndent()
+        )
+
+        Starter.newContext(
+            testName = "m9-scratch-file-focus-and-formatting",
+            testCase = TestCase(IdeProductProvider.IC, LocalProjectInfo(tempProject)).withVersion("2024.3")
+        ).apply {
+            PluginConfigurator(this).installPluginFromPath(Path.of(requireNotNull(System.getProperty("path.to.build.plugin"))))
+        }.runIdeWithDriver(runTimeout = 3.minutes).useDriverAndCloseIde {
+            waitForIndicators(1.minutes)
+            ideFrame {
+                openProjectViewToolWindow().tree().doubleClickPath("unrelated.json", fullMatch = false)
+                val editorTabs = x("//div[@class='EditorTabs']")
+                assertEquals("unrelated.json", codeEditor().editor.getVirtualFile().getName())
+                assertEquals(unrelatedText, codeEditor().text)
+
+                invokeAction("ActivateJWTToolWindow")
+                val jwtExplorer = x { byType("com.github.novotnyr.idea.jwt.JwtExplorer") }
+                val encodedInput = jwtExplorer.x { byAttribute("name", "jwt.encoded.input") }
+                val scratchAction = jwtExplorer.x { byAccessibleName("Create scratch file from payload") }
+
+                val firstPayload = "{\"outer\":{\"value\":1}}"
+                encodedInput.replaceText(jwtToken(firstPayload))
+                scratchAction.click()
+                val firstScratchEditor = codeEditor()
+                val firstScratchName = firstScratchEditor.editor.getVirtualFile().getName()
+                assertTrue(firstScratchName.startsWith("jwt-") && firstScratchName.endsWith(".json"))
+                assertEquals("{\n    \"outer\": {\n        \"value\": 1\n    }\n}", firstScratchEditor.text.trimEnd())
+
+                editorTabs.x { byVisibleText("unrelated.json") }.click()
+                assertEquals("unrelated.json", codeEditor().editor.getVirtualFile().getName())
+                assertEquals(unrelatedText, codeEditor().text)
+
+                val secondPayload = "{\"other\":\"second\"}"
+                encodedInput.replaceText(jwtToken(secondPayload))
+                scratchAction.click()
+                val secondScratchEditor = codeEditor()
+                val secondScratchName = secondScratchEditor.editor.getVirtualFile().getName()
+                assertTrue(secondScratchName.startsWith("jwt-") && secondScratchName.endsWith(".json"))
+                assertTrue(firstScratchName != secondScratchName, "A different payload should select a different scratch file")
+                assertEquals("{\n    \"other\": \"second\"\n}", secondScratchEditor.text.trimEnd())
+                editorTabs.x { byVisibleText("unrelated.json") }.click()
+                assertEquals("unrelated.json", codeEditor().editor.getVirtualFile().getName())
+                assertEquals(unrelatedText, codeEditor().text)
+            }
+        }
+    }
+}
+
+private fun jwtToken(payload: String): String {
+    val encodedPayload = Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray())
+    return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.$encodedPayload.c2ln"
 }
 
 private fun UiComponent.replaceText(text: String) = onEdt(SwingEncodedInput::class) { setText(text) }
