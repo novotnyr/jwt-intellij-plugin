@@ -65,7 +65,7 @@ These scenarios exercise live IDE behavior that the automated tests and Plugin V
 
 ### M5. RSA settings refresh respects local edits
 
-- [ ] Pass
+- [x] Automated by `JwtUiTest.rsaDefaultsRefreshPreservesLocalEdits`
 
 1. In project A, save the RS256 token from M4, choose **Reset**, then paste that token back. Select **RS256** and wait until pair A populates the key fields from settings; leave both fields untouched.
 2. Change **Tools → JWT** to pair B and choose **Apply**. Wait for the fields in **RS256** to update and check that they now contain pair B.
