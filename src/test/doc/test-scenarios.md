@@ -31,7 +31,7 @@ These scenarios exercise live IDE behavior that the automated tests and Plugin V
 
 ### M2. Secrets belong to their project and survive raw-token changes
 
-- [ ] Pass
+- [x] Automated by `JwtUiTest.hmacInputsStayWithTheirProject`
 
 1. In project A, choose **New JWT**, select **HS256**, enter `project-A-secret`, and accept. Save the encoded token as **token A**.
 2. In project B, create an HS256 token with `project-B-secret`. Save it as **token B**. Select the **HS256** tab and choose **Verify Signature** in both projects; each should report a valid signature.
