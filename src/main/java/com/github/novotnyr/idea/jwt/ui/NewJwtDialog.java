@@ -76,6 +76,7 @@ public class NewJwtDialog extends DialogWrapper {
     NewJwtDialog(@Nullable Project project, Executor rsaExecutor) {
         super(project);
 
+        setTitle("New JWT");
         this.rsaExecutor = rsaExecutor;
         this.project = project;
 

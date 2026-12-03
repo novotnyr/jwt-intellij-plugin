@@ -57,7 +57,7 @@ For a local ZIP, download it from [GitHub Releases](https://github.com/novotnyr/
 
 ## UI tests
 
-The Starter/Driver UI tests cover M8 (encoded-token highlighting and unsupported algorithms) and M9 (scratch-file focus and formatting) in disposable projects:
+The Starter/Driver UI tests cover M3 (new-token dialog drafts and acceptance), M8 (encoded-token highlighting and unsupported algorithms), and M9 (scratch-file focus and formatting) in disposable projects:
 
 ```shell
 ./gradlew testUi --tests 'com.github.novotnyr.idea.jwt.JwtUiTest'
