@@ -155,6 +155,7 @@ public class ClaimDialog extends DialogWrapper {
                 cColumns2.gridy = 1;
             }
 
+            this.claimNameTextField.setName("jwt.claim.name");
             add(this.claimTextLabel, cColumn1);
             add(this.claimNameTextField, cColumns2);
 

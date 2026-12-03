@@ -86,7 +86,7 @@ These scenarios exercise live IDE behavior that the automated tests and Plugin V
 
 ### M7. Claim controls and timestamp error refresh
 
-- [ ] Pass
+- [x] Automated by `JwtUiTest.claimControlsAndTimestampRefresh`
 
 1. Reset project B. Check that **Copy payload as JSON**, **Create scratch file from payload**, and claim editing controls reflect the empty state.
 2. Create an HS256 JWT with a secret and at least one claim. Select and deselect a payload row; check that **Edit** and **Remove** follow selection and that **Add** follows whether a usable secret is present.
