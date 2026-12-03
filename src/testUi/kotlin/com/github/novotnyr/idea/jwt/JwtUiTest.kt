@@ -12,6 +12,7 @@ import com.intellij.driver.sdk.ui.components.UiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitNotFound
 import com.intellij.driver.sdk.ui.components.codeEditor
 import com.intellij.driver.sdk.ui.components.dialog
+import com.intellij.driver.sdk.ui.components.editor
 import com.intellij.driver.sdk.ui.components.ideFrame
 import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
 import com.intellij.driver.sdk.ui.components.projectIdeFrame
@@ -26,6 +27,10 @@ import com.intellij.ide.starter.models.TestCase
 import com.intellij.ide.starter.plugins.PluginConfigurator
 import com.intellij.ide.starter.project.LocalProjectInfo
 import com.intellij.ide.starter.runner.Starter
+import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import java.awt.event.KeyEvent
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -39,6 +44,73 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun rsaPasteNormalizesOnlyKeyEditorsAndSupportsUndo(@TempDir tempProject: Path) {
+        val literal = "line1\\nline2"
+        val normalized = "line1\nline2"
+        Files.writeString(tempProject.resolve("source.txt"), literal)
+        Files.writeString(tempProject.resolve("other.txt"), "unrelated editor")
+
+        withJwtIde("rsa-paste-scope-and-undo", tempProject) {
+            val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+            val previous = clipboard.getContents(null)
+            try {
+                openProjectViewToolWindow().tree().doubleClickPath("source.txt", fullMatch = false)
+                val sourceEditor = codeEditor()
+                assertEquals(literal, sourceEditor.text)
+                sourceEditor.click()
+                sourceEditor.keyboard {
+                    hotKey(shortcutModifier, KeyEvent.VK_A)
+                    hotKey(shortcutModifier, KeyEvent.VK_C)
+                }
+                waitFor("Source editor copied the literal escape") {
+                    clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor) && clipboard.getData(DataFlavor.stringFlavor) == literal
+                }
+
+                val explorer = openJwtExplorer()
+                explorer.encodedInput().replaceText(jwtToken("{\"sub\":\"paste test\"}", "RS256"))
+                explorer.x { byVisibleText("RS256") }.click()
+                val publicKey = explorer.rsaPublicKey()
+                val privateKey = explorer.rsaPrivateKey()
+                for (key in listOf(publicKey, privateKey)) {
+                    assertEquals("", key.rsaText())
+                    key.editor().click()
+                    key.editor().keyboard { hotKey(shortcutModifier, KeyEvent.VK_V) }
+                    key.checkPasteUndoRedo(normalized)
+                }
+
+                val publicEditor = publicKey.editor()
+                publicEditor.click()
+                publicEditor.keyboard {
+                    hotKey(shortcutModifier, KeyEvent.VK_A)
+                    backspace()
+                }
+                waitFor("Public key cleared before Paste from History") { publicKey.rsaText().isEmpty() }
+                driver.invokeAction("PasteMultiple", now = false, component = publicEditor.component)
+                val history = driver.ui.dialog(title = "Choose Content to Paste")
+                history.x { byAccessibleName("Paste") }.click()
+                history.waitNotFound()
+                publicKey.checkPasteUndoRedo(normalized)
+
+                for (name in listOf("source.txt", "other.txt")) {
+                    openProjectViewToolWindow().tree().doubleClickPath(name, fullMatch = false)
+                    val editor = codeEditor()
+                    assertEquals(name, editor.editor.getVirtualFile().getName())
+                    editor.click()
+                    editor.keyboard {
+                        hotKey(shortcutModifier, KeyEvent.VK_A)
+                        backspace()
+                        hotKey(shortcutModifier, KeyEvent.VK_V)
+                    }
+                    waitFor("Pasting into $name keeps the literal escape") { editor.text == literal }
+                }
+            } finally {
+                if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor) && clipboard.getData(DataFlavor.stringFlavor) == literal) {
+                    clipboard.setContents(previous ?: StringSelection(""), null)
+                }
+            }
+        }
+    }
     @Test
     fun hmacInputsStayWithTheirProject(@TempDir tempProject: Path) {
         val projectA = Files.createDirectory(tempProject.resolve("jwt-test-project-a"))
@@ -496,9 +568,22 @@ private interface RsaEditorTextField {
     fun getClientProperty(key: Any): Any?
 }
 
-private fun jwtToken(payload: String): String {
+private val shortcutModifier = if (System.getProperty("os.name").startsWith("Mac")) KeyEvent.VK_META else KeyEvent.VK_CONTROL
+
+private fun UiComponent.checkPasteUndoRedo(expected: String) {
+    waitFor("RSA paste normalized the newline") { rsaText() == expected }
+    val editor = editor().component
+    driver.invokeAction("\$Undo", component = editor)
+    waitFor("Undo restored the empty RSA input") { rsaText().isEmpty() }
+    driver.invokeAction("\$Redo", component = editor)
+    waitFor("Redo restored the normalized newline") { rsaText() == expected }
+}
+
+private fun jwtToken(payload: String, algorithm: String = "HS256"): String {
+    val header = "{\"alg\":\"$algorithm\",\"typ\":\"JWT\"}"
+    val encodedHeader = Base64.getUrlEncoder().withoutPadding().encodeToString(header.toByteArray())
     val encodedPayload = Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray())
-    return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.$encodedPayload.c2ln"
+    return "$encodedHeader.$encodedPayload.c2ln"
 }
 
 private fun UiComponent.replaceText(text: String) = onEdt(SwingEncodedInput::class) { setText(text) }
