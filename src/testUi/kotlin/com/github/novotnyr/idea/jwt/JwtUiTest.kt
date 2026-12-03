@@ -8,12 +8,15 @@ import com.intellij.driver.sdk.Project
 import com.intellij.driver.sdk.getOpenProjects
 import com.intellij.driver.sdk.invokeAction
 import com.intellij.driver.sdk.ui.components.IdeaFrameUI
+import com.intellij.driver.sdk.ui.components.JTableUiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent
+import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitFound
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitNotFound
 import com.intellij.driver.sdk.ui.components.codeEditor
 import com.intellij.driver.sdk.ui.components.dialog
 import com.intellij.driver.sdk.ui.components.editor
 import com.intellij.driver.sdk.ui.components.ideFrame
+import com.intellij.driver.sdk.ui.components.list
 import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
 import com.intellij.driver.sdk.ui.components.projectIdeFrame
 import com.intellij.driver.sdk.ui.components.table
@@ -33,9 +36,13 @@ import java.awt.datatransfer.StringSelection
 import java.awt.event.KeyEvent
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.reflect.KClass
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -44,6 +51,87 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun claimControlsAndTimestampRefresh(@TempDir tempProject: Path) {
+        withJwtIde("claim-controls-and-timestamp-refresh", tempProject) {
+            val explorer = openJwtExplorer()
+            val toolbar = explorer.x { byAttribute("name", "jwt.toolbar") }
+            val copy = toolbar.x { byAccessibleName("Copy payload as JSON") }
+            val scratch = toolbar.x { byAccessibleName("Create scratch file from payload") }
+            val add = explorer.x { byAccessibleName("Add") }
+            val edit = explorer.x { byAccessibleName("Edit") }
+            val remove = explorer.x { byAccessibleName("Remove") }
+            val claims = explorer.table { byAttribute("name", "claimsTable") }
+
+            explorer.x { byAccessibleName("Reset") }.click()
+            waitFor("Empty token disables payload and claim actions") {
+                listOf(copy, scratch, add, edit, remove).none { it.isEnabled() }
+            }
+
+            val secret = "time-claim-test-secret"
+            explorer.encodedInput().replaceText(hs256Token("{\"sub\":\"time-claim-test\"}", secret))
+            explorer.hs256Secret().replaceFieldText(secret)
+            explorer.x { byVisibleText("Payload") }.click()
+            waitFor("Loaded token with signing input enables payload and add actions") {
+                listOf(copy, scratch, add).all { it.isEnabled() } && !edit.isEnabled() && !remove.isEnabled()
+            }
+            val subjectRow = claims.rowForClaim("sub")
+            claims.clickCell(subjectRow, 0)
+            waitFor("Selecting a claim enables Edit and Remove") {
+                claims.onEdt(SwingClaimsTable::class) { getSelectedRow() } >= 0 && edit.isEnabled() && remove.isEnabled()
+            }
+            claims.keyboard { pressing(shortcutModifier) { claims.clickCell(subjectRow, 0) } }
+            assertEquals(-1, claims.onEdt(SwingClaimsTable::class) { getSelectedRow() })
+            waitFor("Deselecting a claim disables Edit and Remove") { !edit.isEnabled() && !remove.isEnabled() }
+
+            val future = 4_102_444_800L
+            add.addTimestampClaim("nbf") { future }
+            explorer.verifySignature("Signature verified")
+            assertTrue(claims.hasErrorMarker("nbf"))
+            add.addTimestampClaim("iat") { future }
+            explorer.verifySignature("Signature verified")
+            assertTrue(claims.hasErrorMarker("nbf"))
+            assertFalse(claims.hasErrorMarker("iat"))
+
+            val expiresAt = add.addTimestampClaim("exp") { Instant.now().epochSecond + 20 }
+            val expirationMessage = explorer.x { byAttribute("name", "jwt.expiration.message") }
+            assertFalse(explorer.hasVisibleComponent(expirationMessage))
+            assertFalse(claims.hasErrorMarker("exp"))
+
+            explorer.hs256Secret().replaceFieldText("")
+            explorer.x { byVisibleText("Payload") }.click()
+            val expirationRow = claims.rowForClaim("exp")
+            claims.clickCell(expirationRow, 1)
+            waitFor("Missing signing input disables claim mutations") { listOf(add, edit, remove).none { it.isEnabled() } }
+            val verify = explorer.x { byAttribute("name", "jwt.verifySignature.button") }
+            assertFalse(verify.isEnabled())
+            expirationMessage.waitFound(30.seconds).waitContainsText("Token expired")
+            assertTrue(claims.hasErrorMarker("exp"))
+            assertEquals(expirationRow, claims.onEdt(SwingClaimsTable::class) { getSelectedRow() })
+
+            explorer.hs256Secret().replaceFieldText(secret)
+            explorer.x { byVisibleText("Payload") }.click()
+            explorer.verifySignature("Signature verified")
+            expirationMessage.waitContainsText("Token expired")
+            val token = explorer.encodedInput().text()
+
+            selectTimestampFormat("Unix timestamp")
+            expirationMessage.waitContainsText("Token expired at $expiresAt")
+            assertEquals(expiresAt.toString(), claims.claimValue("exp"))
+            selectTimestampFormat("ISO (UTC)")
+            val isoExpiry = Instant.ofEpochSecond(expiresAt).toString()
+            expirationMessage.waitContainsText("Token expired at $isoExpiry")
+            assertEquals(isoExpiry, claims.claimValue("exp"))
+            selectTimestampFormat("Relative")
+            val relativeDate = Regex("(?:just now|.+ ago)")
+            waitFor("Expiration warning uses relative time") {
+                relativeDate.matches(expirationMessage.allTextAsString().substringAfter("Token expired ", "").trim())
+            }
+            assertTrue(relativeDate.matches(claims.claimValue("exp")))
+            assertTrue(claims.hasErrorMarker("exp"))
+            assertEquals(token, explorer.encodedInput().text())
+        }
+    }
     @Test
     fun rsaPasteNormalizesOnlyKeyEditorsAndSupportsUndo(@TempDir tempProject: Path) {
         val literal = "line1\\nline2"
@@ -510,6 +598,76 @@ private interface ProjectOpening {
 
 private fun UiComponent.encodedInput() = x { byAttribute("name", "jwt.encoded.input") }
 
+private fun JTableUiComponent.rowForClaim(name: String): Int = content().entries.single { it.value[0] == name }.key
+
+private fun JTableUiComponent.claimValue(name: String): String = content().values.single { it[0] == name }.getValue(1)
+
+private fun JTableUiComponent.hasErrorMarker(name: String): Boolean {
+    val row = rowForClaim(name)
+    return onEdt(SwingClaimsTable::class) {
+        prepareRenderer(getCellRenderer(row, 1), row, 1).getComponents().any { it.isVisible() && it.getIcon() != null }
+    }
+}
+
+private fun UiComponent.addTimestampClaim(name: String, value: () -> Long): Long {
+    click()
+    driver.ui.list { byType("com.intellij.ui.popup.list.ListPopupImpl\$MyList") }.clickItem("New timesta", fullMatch = false)
+    val dialog = driver.ui.dialog(title = "Add JWT Claim")
+    dialog.x { byAttribute("name", "jwt.claim.name") }.replaceFieldText(name)
+    val timestamp = value()
+    dialog.x { byAttribute("name", "jwt.claim.value") }.replaceFieldText(timestamp.toString())
+    dialog.x { byAccessibleName("OK") }.click()
+    dialog.waitNotFound()
+    return timestamp
+}
+
+private fun IdeaFrameUI.selectTimestampFormat(format: String) {
+    x { byAccessibleName("JWT Tool Window") }.x { byAccessibleName("Options") }.click()
+    val timestampMenu = driver.ui.x { byVisibleText("Timestamp format") }.waitFound()
+    timestampMenu.moveMouse()
+    val entries = driver.ui.xx("//div[@class='ActionMenuItem' and @visible_text='$format']")
+    val entry = checkNotNull(waitFor("Visible timestamp format: $format",
+        getter = { entries.list().firstOrNull { it.component.isShowing() } }, checker = { it != null }))
+    // A diagonal mouse move to the submenu can pass over and open a sibling menu.
+    entry.onEdt(SwingMenuItem::class) { doClick(0) }
+    driver.withContext(OnDispatcher.EDT) { utility<SwingMenuSelection>().defaultManager().clearSelectedPath() }
+}
+
+@Remote("javax.swing.JMenuItem")
+private interface SwingMenuItem {
+    fun doClick(pressTime: Int)
+}
+
+@Remote("javax.swing.MenuSelectionManager")
+private interface SwingMenuSelection {
+    fun defaultManager(): SwingMenuSelection
+    fun clearSelectedPath()
+}
+
+@Remote("javax.swing.JTable")
+private interface SwingClaimsTable {
+    fun getCellRenderer(row: Int, column: Int): SwingClaimRenderer
+    fun prepareRenderer(renderer: SwingClaimRenderer, row: Int, column: Int): SwingClaimCell
+    fun getSelectedRow(): Int
+}
+
+@Remote("javax.swing.table.TableCellRenderer")
+private interface SwingClaimRenderer
+
+@Remote("java.awt.Container")
+private interface SwingClaimCell {
+    fun getComponents(): Array<SwingClaimCellLabel>
+}
+
+@Remote("javax.swing.JLabel")
+private interface SwingClaimCellLabel {
+    fun isVisible(): Boolean
+    fun getIcon(): SwingClaimMarker?
+}
+
+@Remote("javax.swing.Icon")
+private interface SwingClaimMarker
+
 private fun UiComponent.hs256Secret(): UiComponent {
     x { byVisibleText("HS256") }.click()
     return x { byType("javax.swing.JTextField") }
@@ -584,6 +742,13 @@ private fun jwtToken(payload: String, algorithm: String = "HS256"): String {
     val encodedHeader = Base64.getUrlEncoder().withoutPadding().encodeToString(header.toByteArray())
     val encodedPayload = Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray())
     return "$encodedHeader.$encodedPayload.c2ln"
+}
+
+private fun hs256Token(payload: String, secret: String): String {
+    val unsigned = jwtToken(payload).substringBeforeLast('.')
+    val signer = Mac.getInstance("HmacSHA256")
+    signer.init(SecretKeySpec(secret.toByteArray(), signer.algorithm))
+    return "$unsigned.${Base64.getUrlEncoder().withoutPadding().encodeToString(signer.doFinal(unsigned.toByteArray()))}"
 }
 
 private fun UiComponent.replaceText(text: String) = onEdt(SwingEncodedInput::class) { setText(text) }

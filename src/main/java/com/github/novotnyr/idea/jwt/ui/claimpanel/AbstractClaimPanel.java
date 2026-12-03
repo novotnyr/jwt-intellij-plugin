@@ -17,6 +17,7 @@ public abstract class AbstractClaimPanel<T extends NamedClaim<?>, V> extends JPa
 
     public AbstractClaimPanel(T value) {
         this.value = value;
+        this.claimValueTextField.setName("jwt.claim.value");
         initialize();
     }
 
