@@ -36,6 +36,8 @@ public class PreferencesConfigurable implements Configurable {
     public JComponent createComponent() {
         if (this.settingsPanel == null) {
             this.settingsPanel = new PreferencesSettingsPanel();
+            this.settingsPanel.getRs256PrivateKeyTextField().setName("jwt.preferences.rs256.privateKeyFile");
+            this.settingsPanel.getRs256PublicKeyTextField().setName("jwt.preferences.rs256.publicKeyFile");
             this.settingsPanel.getRs256PrivateKeyTextField().addBrowseFolderListener(
                     new TextBrowseFolderListener(FileChooserDescriptorFactory.createSingleFileOrFolderDescriptor(), this.project));
             this.settingsPanel.getRs256PublicKeyTextField().addBrowseFolderListener(
