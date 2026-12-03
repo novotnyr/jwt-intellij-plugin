@@ -1,7 +1,11 @@
 package com.github.novotnyr.idea.jwt
 
+import com.intellij.driver.client.Driver
 import com.intellij.driver.client.Remote
+import com.intellij.driver.client.utility
 import com.intellij.driver.model.OnDispatcher
+import com.intellij.driver.sdk.Project
+import com.intellij.driver.sdk.getOpenProjects
 import com.intellij.driver.sdk.invokeAction
 import com.intellij.driver.sdk.ui.components.IdeaFrameUI
 import com.intellij.driver.sdk.ui.components.UiComponent
@@ -10,6 +14,7 @@ import com.intellij.driver.sdk.ui.components.codeEditor
 import com.intellij.driver.sdk.ui.components.dialog
 import com.intellij.driver.sdk.ui.components.ideFrame
 import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
+import com.intellij.driver.sdk.ui.components.projectIdeFrame
 import com.intellij.driver.sdk.ui.components.table
 import com.intellij.driver.sdk.ui.components.tree
 import com.intellij.driver.sdk.ui.ui
@@ -34,6 +39,48 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun hmacInputsStayWithTheirProject(@TempDir tempProject: Path) {
+        val projectA = Files.createDirectory(tempProject.resolve("jwt-test-project-a"))
+        val projectB = Files.createDirectory(tempProject.resolve("jwt-test-project-b"))
+        Files.writeString(projectB.resolve("README.md"), "# Second JWT UI test project")
+        val secretA = "project-A-secret"
+        val secretB = "project-B-secret"
+
+        withJwtIde("project-local-hmac-inputs", projectA) {
+            val frameA = this
+            val explorerA = frameA.openJwtExplorer()
+            val tokenA = explorerA.createHs256Token(secretA)
+            explorerA.verifySignature("Signature verified")
+
+            driver.openInNewFrame(projectB)
+            driver.projectIdeFrame(projectB.fileName.toString()) {
+                val frameB = this
+                val explorerB = frameB.openJwtExplorer()
+                val tokenB = explorerB.createHs256Token(secretB)
+                assertNotEquals(tokenA, tokenB)
+                explorerB.verifySignature("Signature verified")
+
+                explorerB.encodedInput().replaceText(tokenA)
+                assertEquals(secretB, explorerB.hs256Secret().fieldText())
+                explorerB.verifySignature("Signature doesn’t match this token and key")
+                explorerB.encodedInput().replaceText(tokenB)
+                explorerB.verifySignature("Signature verified")
+
+                frameA.toFront()
+                explorerA.x { byAccessibleName("Reset") }.click()
+                assertEquals("", explorerA.encodedInput().text())
+                explorerA.encodedInput().replaceText(tokenA)
+                assertEquals("", explorerA.hs256Secret().fieldText())
+                explorerA.x { byAccessibleName("Reset") }.click()
+
+                frameB.toFront()
+                assertEquals(tokenB, explorerB.encodedInput().text())
+                assertEquals(secretB, explorerB.hs256Secret().fieldText())
+                explorerB.verifySignature("Signature verified")
+            }
+        }
+    }
     @Test
     fun rsaDefaultsRefreshPreservesLocalEdits(@TempDir tempProject: Path) {
         val pairA = writeRsaKeys(tempProject.resolve("pair-a"))
@@ -74,6 +121,7 @@ class JwtUiTest {
             assertEquals(token, input.text())
         }
     }
+
     @Test
     fun rsaDefaultsAndMalformedKeys(@TempDir tempProject: Path) {
         val keys = writeRsaKeys(tempProject)
@@ -373,6 +421,42 @@ private fun withJwtIde(testName: String, project: Path, test: IdeaFrameUI.() -> 
 private fun IdeaFrameUI.openJwtExplorer(): UiComponent {
     driver.invokeAction("ActivateJWTToolWindow", component = component)
     return x { byType("com.github.novotnyr.idea.jwt.JwtExplorer") }
+}
+
+private fun Driver.openInNewFrame(path: Path) {
+    requireNotNull(utility<ProjectOpening>().openOrImport(path.toString(), null, true))
+    waitFor("Two initialized projects") {
+        val projects = getOpenProjects()
+        projects.size == 2 && projects.all { it.isInitialized() }
+    }
+}
+
+@Remote("com.intellij.ide.impl.ProjectUtil")
+private interface ProjectOpening {
+    fun openOrImport(path: String, projectToClose: Project?, forceOpenInNewFrame: Boolean): Project?
+}
+
+private fun UiComponent.encodedInput() = x { byAttribute("name", "jwt.encoded.input") }
+
+private fun UiComponent.hs256Secret(): UiComponent {
+    x { byVisibleText("HS256") }.click()
+    return x { byType("javax.swing.JTextField") }
+}
+
+private fun UiComponent.createHs256Token(secret: String): String {
+    val dialog = openNewJwt("HS256")
+    dialog.x { byType("javax.swing.JTextField") }.replaceFieldText(secret)
+    dialog.x { byAccessibleName("OK") }.click()
+    dialog.waitNotFound()
+    assertEquals(secret, hs256Secret().fieldText())
+    return encodedInput().text().also { assertEquals("HS256", tokenAlgorithm(it)) }
+}
+
+private fun UiComponent.verifySignature(expected: String) {
+    val button = x { byAttribute("name", "jwt.verifySignature.button") }
+    waitFor("Verify Signature is enabled") { button.isEnabled() }
+    button.click()
+    x { byAttribute("name", "jwt.signature.message") }.waitContainsText(expected)
 }
 
 private fun UiComponent.openNewJwt(algorithm: String): UiComponent {
