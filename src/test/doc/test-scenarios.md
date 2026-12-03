@@ -1,6 +1,6 @@
 # Manual IDE validation scenarios
 
-These scenarios exercise live IDE behavior that the automated tests and Plugin Verifier do not observe: editor focus, popups, clipboard history, responsiveness, project disposal, and dynamic plugin unload. Mark a scenario complete only after checking its expected results. For a failure, record the IDE build, steps, actual result, and any relevant exception from `idea.log`.
+These scenarios exercise live IDE behavior beyond the unit tests and Plugin Verifier: editor focus, popups, clipboard history, responsiveness, project disposal, and dynamic plugin unload. The linked Starter/Driver tests run them on IntelliJ IDEA 2024.3; the steps below remain available for manual validation on other IDE builds. For a failure, record the IDE build, steps, actual result, and any relevant exception from `idea.log`.
 
 ## Setup
 
@@ -125,7 +125,7 @@ These scenarios exercise live IDE behavior that the automated tests and Plugin V
 
 ### M10. Project close and dynamic plugin unload
 
-- [ ] Pass
+- [x] Automated by `JwtUiTest.projectCloseAndDynamicPluginReload`
 
 1. With projects A and B open, leave an HS token in one tool window and an RS256 token in the other. Close project A; continue editing and validating in B.
 2. Open **Settings → Plugins → Installed**, find **JWT (JSON Web Token) Analyzer**, and disable it. Note whether the IDE asks for a restart. Re-enable it if the IDE allows, reopen the JWT tool window, and create and validate another HS256 token.
