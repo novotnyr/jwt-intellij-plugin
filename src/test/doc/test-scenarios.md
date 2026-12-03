@@ -75,7 +75,7 @@ These scenarios exercise live IDE behavior that the automated tests and Plugin V
 
 ### M6. RSA paste scope, Paste from History, and undo
 
-- [ ] Pass
+- [x] Automated by `JwtUiTest.rsaPasteNormalizesOnlyKeyEditorsAndSupportsUndo`
 
 1. In an ordinary IDE editor, type the single line `line1\nline2` (a literal backslash followed by `n`), select it, and **Copy** it so it enters IDE clipboard history.
 2. With an RS256 token loaded, select **RS256**. In the public-key field, use ordinary **Paste**. Repeat in the private-key field. In each field, try **Undo** and **Redo**.
