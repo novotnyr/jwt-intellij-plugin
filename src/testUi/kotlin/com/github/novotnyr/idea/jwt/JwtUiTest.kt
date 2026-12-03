@@ -21,6 +21,7 @@ import com.intellij.driver.sdk.ui.components.openProjectViewToolWindow
 import com.intellij.driver.sdk.ui.components.projectIdeFrame
 import com.intellij.driver.sdk.ui.components.table
 import com.intellij.driver.sdk.ui.components.tree
+import com.intellij.driver.sdk.ui.remote.Component
 import com.intellij.driver.sdk.ui.ui
 import com.intellij.driver.sdk.waitFor
 import com.intellij.driver.sdk.waitForIndicators
@@ -36,10 +37,14 @@ import java.awt.datatransfer.StringSelection
 import java.awt.event.KeyEvent
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.abs
 import kotlin.reflect.KClass
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -51,6 +56,161 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class JwtUiTest {
+    @Test
+    fun signingTabsVerificationGuidanceAndReadOnlyClaims(@TempDir tempProject: Path) {
+        val (publicKeyFile, privateKeyFile) = writeRsaKeys(tempProject)
+        val publicPem = Files.readString(publicKeyFile)
+        val privatePem = Files.readString(privateKeyFile)
+        val secret = "narrow-dock-shared-secret"
+        val longClaims = (1..40).joinToString(",") { "\"claim$it\":\"${"value".repeat(12)}\"" }
+        val hsToken = hs256Token("{\"sub\":\"subject\",\"exp\":1,$longClaims}", secret)
+        val rsaToken = rs256Token("{\"sub\":\"subject\"}", privatePem)
+
+        withJwtIde("signing-tabs-and-verification-guidance", tempProject) {
+            resize(1120, 620)
+            val explorer = openJwtExplorer()
+            waitFor("A short, narrow JWT dock") { explorer.component.width in 1..480 && explorer.component.height in 1..620 }
+            val input = explorer.encodedInput()
+            val tabs = explorer.x { byAttribute("name", "jwt.parsed.tabs") }
+            val toolbar = explorer.x { byAttribute("name", "jwt.toolbar") }
+            val verify = toolbar.x { byAttribute("name", "jwt.verifySignature.button") }
+            val hint = explorer.x { byAttribute("name", "jwt.verification.input.hint") }
+            val status = explorer.x { byAttribute("name", "jwt.signature.message") }
+            val expiry = explorer.x { byAttribute("name", "jwt.expiration.message") }
+            val claims = explorer.table { byAttribute("name", "claimsTable") }
+
+            fun selectTab(name: String) {
+                tabs.x { byVisibleText(name) }.click()
+                assertEquals(name, tabs.selectedTabTitle())
+            }
+
+            fun checkHint(message: String) {
+                hint.waitContainsText(message)
+                assertFalse(verify.isEnabled())
+                assertTrue(hint.component.getLocationOnScreen().y < tabs.component.getLocationOnScreen().y)
+            }
+
+            fun checkReadOnlyClaim(reason: String) {
+                val before = input.text()
+                selectTab("Payload")
+                claims.doubleClickCell(claims.rowForClaim("sub"), 0)
+                val dialog = driver.ui.dialog(title = "View JWT Claim")
+                val banner = dialog.x { byAttribute("name", "jwt.claim.readOnly.banner") }
+                val name = dialog.x { byAttribute("name", "jwt.claim.name") }
+                val value = dialog.x { byAttribute("name", "jwt.claim.value") }
+                banner.waitContainsText(reason)
+                assertTrue(banner.component.getLocationOnScreen().y < name.component.getLocationOnScreen().y)
+                assertFalse(name.onEdt(SwingTextField::class) { isEditable() })
+                assertFalse(value.onEdt(SwingTextField::class) { isEditable() })
+                dialog.x { byAccessibleName("OK") }.click()
+                dialog.waitNotFound()
+                assertEquals(before, input.text())
+            }
+
+            input.replaceText(hsToken)
+            explorer.hs256Secret().replaceFieldText("")
+            for (name in listOf("Payload", "Header", "HS256")) {
+                selectTab(name)
+                val content = tabs.onEdt(SwingTabbedPane::class) { getSelectedComponent() }
+                val contentBottom = content.getLocationOnScreen().y + content.height
+                val tabBottom = tabs.component.getLocationOnScreen().y + tabs.component.height
+                assertTrue(content.height >= 100 && tabBottom - contentBottom in 0..12, "$name should fill the tab area")
+                checkHint("Enter a shared secret in the HS256 tab")
+            }
+            checkReadOnlyClaim("Enter a shared secret in the HS256 tab to edit claims.")
+
+            for ((draft, result) in listOf(secret to "Signature verified", "wrong-$secret" to "Signature doesn’t match this token and key")) {
+                explorer.hs256Secret().replaceFieldText(draft)
+                selectTab("Payload")
+                assertFalse(explorer.hasVisibleComponent(hint))
+                explorer.verifySignature(result)
+                assertEquals("Payload", tabs.selectedTabTitle())
+                assertTrue(status.component.getLocationOnScreen().y < tabs.component.getLocationOnScreen().y)
+                assertFalse(status.allTextAsString().contains(secret))
+                expiry.waitContainsText("Token expired")
+            }
+
+            for (invalidInput in listOf("header.payload", "")) {
+                selectTab("Header")
+                input.replaceText(invalidInput)
+                assertEquals("Header", tabs.selectedTabTitle())
+                assertEquals("HS256", tabs.tabTitleAt(2))
+                assertFalse(verify.isEnabled())
+                assertFalse(explorer.hasVisibleComponent(hint))
+                assertEquals("wrong-$secret", explorer.hs256Secret().fieldText())
+                input.replaceText(hsToken)
+                assertEquals("Payload", tabs.selectedTabTitle())
+            }
+            selectTab("Header")
+            toolbar.x { byAccessibleName("Reset") }.click()
+            assertEquals("Payload", tabs.selectedTabTitle())
+            assertEquals("Signature", tabs.tabTitleAt(2))
+            input.replaceText(hsToken)
+            assertEquals("", explorer.hs256Secret().fieldText())
+
+            input.replaceText(jwtToken("{\"sub\":\"subject\"}", "HS512"))
+            assertEquals("Signature", tabs.tabTitleAt(2))
+            assertFalse(explorer.hasVisibleComponent(hint))
+            checkReadOnlyClaim("The token's algorithm is not supported.")
+
+            input.replaceText(rsaToken)
+            selectTab("RS256")
+            val publicKey = explorer.rsaPublicKey()
+            val privateKey = explorer.rsaPrivateKey()
+            publicKey.replaceRsaText("")
+            privateKey.replaceRsaText("")
+            checkHint("Enter the RSA public key in the RS256 tab")
+            publicKey.replaceRsaText(publicPem)
+            checkReadOnlyClaim("Enter the RSA private key in the RS256 tab to edit claims.")
+            explorer.verifySignature("Signature verified")
+            assertEquals("Payload", tabs.selectedTabTitle())
+
+            selectTab("RS256")
+            privateKey.replaceRsaText("not a PEM")
+            selectTab("Payload")
+            claims.doubleClickCell(claims.rowForClaim("sub"), 0)
+            val editDialog = driver.ui.dialog(title = "Edit JWT Claim")
+            editDialog.x { byAttribute("name", "jwt.claim.value") }.replaceFieldText("failed edit")
+            editDialog.x { byAccessibleName("OK") }.click()
+            editDialog.waitNotFound()
+            val balloons = driver.ui.xx { byType("javax.swing.JEditorPane") }
+            val balloon = checkNotNull(waitFor("Signing failure balloon",
+                getter = {
+                    balloons.list().firstOrNull {
+                        it.component.isShowing() && it.onEdt(SwingEditorPane::class) { getText() }.contains("JWT signing failed:")
+                    }
+                },
+                checker = { it != null }))
+            val anchor = tabs.component.getLocationOnScreen()
+            val balloonLocation = balloon.component.getLocationOnScreen()
+            val balloonRight = balloonLocation.x + balloon.component.width
+            assertTrue(anchor.x in (balloonLocation.x - 32)..(balloonRight + 32) && abs(balloonLocation.y - anchor.y) <= 50,
+                "The signing balloon should point at the tab strip")
+            if (explorer.hasVisibleComponent(status)) {
+                assertFalse(status.allTextAsString().contains("JWT signing failed"))
+            }
+            assertEquals("Payload", tabs.selectedTabTitle())
+            assertEquals("subject", claims.claimValue("sub"))
+            assertEquals(rsaToken, input.text())
+            explorer.verifySignature("Signature verified")
+
+            selectTab("RS256")
+            privateKey.replaceRsaText(privatePem)
+            for ((field, pem) in listOf(publicKey to publicPem, privateKey to privatePem)) {
+                assertEquals(pem.trim(), field.rsaText().trim())
+                val editor = field.editor()
+                editor.click()
+                editor.keyboard {
+                    hotKey(shortcutModifier, KeyEvent.VK_A)
+                    enterText("draft")
+                }
+                assertEquals("draft", field.rsaText())
+            }
+            selectTab("Payload")
+            assertEquals("subject", claims.claimValue("sub"))
+        }
+    }
+
     @Test
     fun claimControlsAndTimestampRefresh(@TempDir tempProject: Path) {
         withJwtIde("claim-controls-and-timestamp-refresh", tempProject) {
@@ -751,6 +911,16 @@ private fun hs256Token(payload: String, secret: String): String {
     return "$unsigned.${Base64.getUrlEncoder().withoutPadding().encodeToString(signer.doFinal(unsigned.toByteArray()))}"
 }
 
+private fun rs256Token(payload: String, privatePem: String): String {
+    val unsigned = jwtToken(payload, "RS256").substringBeforeLast('.')
+    val pemBody = privatePem.lineSequence().filterNot { it.startsWith("-----") }.joinToString("")
+    val key = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(pemBody)))
+    val signer = Signature.getInstance("SHA256withRSA")
+    signer.initSign(key)
+    signer.update(unsigned.toByteArray())
+    return "$unsigned.${Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign())}"
+}
+
 private fun UiComponent.replaceText(text: String) = onEdt(SwingEncodedInput::class) { setText(text) }
 
 private fun UiComponent.text(): String = onEdt(SwingEncodedInput::class) { getText() }
@@ -798,6 +968,12 @@ private interface SwingEncodedInput {
 private interface SwingTextField {
     fun getText(): String
     fun setText(text: String)
+    fun isEditable(): Boolean
+}
+
+@Remote("javax.swing.JEditorPane")
+private interface SwingEditorPane {
+    fun getText(): String
 }
 
 @Remote("javax.swing.JComboBox")
@@ -826,4 +1002,5 @@ private interface SwingHighlight {
 private interface SwingTabbedPane {
     fun getSelectedIndex(): Int
     fun getTitleAt(index: Int): String
+    fun getSelectedComponent(): Component
 }
