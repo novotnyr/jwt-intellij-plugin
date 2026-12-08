@@ -318,7 +318,7 @@ class JwtUiTest {
             assertTrue(claims.hasErrorMarker("nbf"))
             assertFalse(claims.hasErrorMarker("iat"))
 
-            val expiresAt = add.addTimestampClaim("exp") { Instant.now().epochSecond + 20 }
+            val expiresAt = add.addTimestampClaim("exp") { Instant.now().epochSecond + 60 }
             val expirationMessage = explorer.x { byAttribute("name", "jwt.expiration.message") }
             assertFalse(explorer.hasVisibleComponent(expirationMessage))
             assertFalse(claims.hasErrorMarker("exp"))
@@ -330,7 +330,10 @@ class JwtUiTest {
             waitFor("Missing signing input disables claim mutations") { listOf(add, edit, remove).none { it.isEnabled() } }
             val verify = explorer.x { byAttribute("name", "jwt.verifySignature.button") }
             assertFalse(verify.isEnabled())
-            expirationMessage.waitFound(30.seconds).waitContainsText("Token expired")
+            assertTrue(Instant.now().epochSecond < expiresAt, "Expiration setup must finish before the token expires")
+            assertFalse(explorer.hasVisibleComponent(expirationMessage))
+            assertFalse(claims.hasErrorMarker("exp"))
+            expirationMessage.waitFound(90.seconds).waitContainsText("Token expired")
             assertTrue(claims.hasErrorMarker("exp"))
             assertEquals(expirationRow, claims.onEdt(SwingClaimsTable::class) { getSelectedRow() })
 
