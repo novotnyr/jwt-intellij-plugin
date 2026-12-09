@@ -131,7 +131,7 @@ These scenarios exercise live IDE behavior beyond the unit tests and Plugin Veri
 2. Open **Settings → Plugins → Installed**, find **JWT (JSON Web Token) Analyzer**, and disable it. Note whether the IDE asks for a restart. Re-enable it if the IDE allows, reopen the JWT tool window, and create and validate another HS256 token.
 3. Review `idea.log` if the tool window disappears incorrectly, a restart is requested, or an exception appears.
 
-**Expected:** Closing A leaves B usable. Disable and re-enable complete without stale tool windows, listener leaks, or disposed-component errors. Record any restart requirement; Plugin Verifier reports only probable dynamic-unload eligibility.
+**Expected:** Closing A disposes its original JWT explorer while B remains open and usable. Disabling JWT disposes B's original explorer and unregisters its tool window; re-enabling registers a new explorer that can create and verify a token without restarting. This scenario checks instance disposal and basic post-reload behavior, not listener leaks or classloader collection. Plugin Verifier reports only probable dynamic-unload eligibility.
 
 ### M11. Signing tabs, verification guidance, and read-only claims
 

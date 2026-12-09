@@ -75,12 +75,16 @@ class JwtUiTest {
             val explorerA = frameA.openJwtExplorer()
             explorerA.createHs256Token("closed-project-secret")
             explorerA.verifySignature("Signature verified")
+            val explorerADisposal = driver.attachDisposalProbe(explorerA, "project A JWT explorer")
 
             driver.openInNewFrame(projectB)
             driver.projectIdeFrame(projectB.fileName.toString()) {
                 val frameB = this
                 val survivingProject = requireNotNull(frameB.project)
                 val explorerB = frameB.openJwtExplorer()
+                val explorerBDisposal = driver.attachDisposalProbe(explorerB, "project B JWT explorer")
+                assertFalse(driver.isDisposed(explorerADisposal))
+                assertFalse(driver.isDisposed(explorerBDisposal))
                 explorerB.encodedInput().replaceText(rsaToken)
                 explorerB.x { byVisibleText("RS256") }.click()
                 explorerB.rsaPublicKey().replaceRsaText(publicPem)
@@ -92,6 +96,8 @@ class JwtUiTest {
                 waitFor("Only the RSA project remains open") {
                     driver.getOpenProjects().singleOrNull()?.getName() == projectB.fileName.toString()
                 }
+                waitFor("Closed project A disposed its JWT explorer") { driver.isDisposed(explorerADisposal) }
+                assertFalse(driver.isDisposed(explorerBDisposal))
                 frameB.toFront()
                 assertEquals(rsaToken, explorerB.encodedInput().text())
                 explorerB.x { byVisibleText("Payload") }.click()
@@ -110,6 +116,9 @@ class JwtUiTest {
                 frameB.setJwtPluginEnabled(false)
                 waitFor("JWT unloaded and its tool window unregistered without a restart", 30.seconds) {
                     driver.getPlugin(pluginId)?.isEnabled() != true && !driver.hasJwtToolWindow(survivingProject)
+                }
+                waitFor("Disabling JWT disposed project B's original explorer", 30.seconds) {
+                    driver.isDisposed(explorerBDisposal)
                 }
                 frameB.setJwtPluginEnabled(true)
                 waitFor("JWT reloaded and its tool window registered without a restart", 30.seconds) {
@@ -844,6 +853,30 @@ private fun IdeaFrameUI.setJwtPluginEnabled(enabled: Boolean) {
 private fun Driver.hasJwtToolWindow(project: Project): Boolean = withContext(OnDispatcher.EDT) {
     utility<ToolWindowManager>().getInstance(project).getToolWindow("JWT") != null
 }
+
+private fun Driver.attachDisposalProbe(explorer: UiComponent, debugName: String): PlatformDisposable {
+    val probe = utility<PlatformDisposer>().newCheckedDisposable(debugName)
+    explorer.onEdt(RemoteJwtExplorer::class) {
+        this@attachDisposalProbe.utility<PlatformDisposer>().register(this, probe)
+    }
+    return probe
+}
+
+private fun Driver.isDisposed(disposable: PlatformDisposable): Boolean =
+    utility<PlatformDisposer>().isDisposed(disposable)
+
+@Remote("com.intellij.openapi.Disposable")
+private interface PlatformDisposable
+
+@Remote("com.intellij.openapi.util.Disposer")
+private interface PlatformDisposer {
+    fun newCheckedDisposable(debugName: String): PlatformDisposable
+    fun register(parent: PlatformDisposable, child: PlatformDisposable)
+    fun isDisposed(disposable: PlatformDisposable): Boolean
+}
+
+@Remote("com.github.novotnyr.idea.jwt.JwtExplorer")
+private interface RemoteJwtExplorer : PlatformDisposable
 
 @Remote("javax.swing.JCheckBox")
 private interface SwingCheckBox {
