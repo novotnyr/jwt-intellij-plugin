@@ -368,6 +368,7 @@ public class SecretPanelOwnershipTest extends LightPlatformTestCase {
 
             fields.get(0).setText("my public key draft");
             preferences.updateKeyFiles(firstPublicFile.toString(), firstPrivateFile.toString());
+            assertEquals(0, executor.pendingTaskCount());
             assertEquals("my public key draft", fields.get(0).getText());
             assertEquals(secondPrivate, fields.get(1).getText());
         } finally {
@@ -467,6 +468,10 @@ public class SecretPanelOwnershipTest extends LightPlatformTestCase {
         void runNext() {
             assertFalse(this.tasks.isEmpty());
             this.tasks.remove().run();
+        }
+
+        int pendingTaskCount() {
+            return this.tasks.size();
         }
     }
 }
