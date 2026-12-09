@@ -33,6 +33,7 @@ class PreferencesUiTest {
     fun settingsStateAndRsaFileValidation(@TempDir tempProject: Path) {
         Files.writeString(tempProject.resolve("README.md"), "# Temporary JWT UI test project")
         val keys = writeRsaKeys(tempProject)
+        val alternateKeys = writeRsaKeys(tempProject.resolve("alternate-keys"))
 
         Starter.newContext(
             testName = "settings-state-and-rsa-file-validation",
@@ -95,6 +96,16 @@ class PreferencesUiTest {
                 waitFor("Apply disabled after saving") { !applyButton(settings).isEnabled() }
                 settings.x { byAccessibleName("OK") }.click()
                 settings.waitNotFound()
+
+                settings = openJwtSettings()
+                assertEquals(keys.first.toString(), keyField(settings, "jwt.preferences.rs256.publicKeyFile").text())
+                assertEquals(keys.second.toString(), keyField(settings, "jwt.preferences.rs256.privateKeyFile").text())
+
+                keyField(settings, "jwt.preferences.rs256.publicKeyFile").replacePath(alternateKeys.first.toString())
+                keyField(settings, "jwt.preferences.rs256.privateKeyFile").replacePath(missingPrivateKey)
+                applyChanges(settings)
+                settings.waitContainsText("Private key PEM file not found")
+                dismissSettings(settings)
 
                 settings = openJwtSettings()
                 assertEquals(keys.first.toString(), keyField(settings, "jwt.preferences.rs256.publicKeyFile").text())
