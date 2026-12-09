@@ -456,6 +456,8 @@ class JwtUiTest {
                 explorerB.verifySignature("Signature verified")
 
                 frameA.toFront()
+                assertEquals(tokenA, explorerA.encodedInput().text())
+                assertEquals(secretA, explorerA.hs256Secret().fieldText())
                 explorerA.x { byAccessibleName("Reset") }.click()
                 assertEquals("", explorerA.encodedInput().text())
                 explorerA.encodedInput().replaceText(tokenA)
@@ -465,6 +467,9 @@ class JwtUiTest {
                 frameB.toFront()
                 assertEquals(tokenB, explorerB.encodedInput().text())
                 assertEquals(secretB, explorerB.hs256Secret().fieldText())
+                explorerB.encodedInput().replaceText(tokenA)
+                explorerB.verifySignature("Signature doesn’t match this token and key")
+                explorerB.encodedInput().replaceText(tokenB)
                 explorerB.verifySignature("Signature verified")
             }
         }
