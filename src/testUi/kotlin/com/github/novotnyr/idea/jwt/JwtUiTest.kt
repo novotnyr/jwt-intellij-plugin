@@ -13,6 +13,7 @@ import com.intellij.driver.sdk.ui.components.IdeaFrameUI
 import com.intellij.driver.sdk.ui.components.JTableUiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitFound
+import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitIsFocusOwner
 import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitNotFound
 import com.intellij.driver.sdk.ui.components.codeEditor
 import com.intellij.driver.sdk.ui.components.dialog
@@ -774,6 +775,7 @@ class JwtUiTest {
                 encodedInput.replaceText(jwtToken(firstPayload))
                 scratchAction.click()
                 val firstScratchEditor = codeEditor()
+                firstScratchEditor.waitIsFocusOwner()
                 val firstScratchName = firstScratchEditor.editor.getVirtualFile().getName()
                 assertTrue(firstScratchName.startsWith("jwt-") && firstScratchName.endsWith(".json"))
                 assertEquals("{\n    \"outer\": {\n        \"value\": 1\n    }\n}", firstScratchEditor.text.trimEnd())
@@ -786,6 +788,7 @@ class JwtUiTest {
                 encodedInput.replaceText(jwtToken(secondPayload))
                 scratchAction.click()
                 val secondScratchEditor = codeEditor()
+                secondScratchEditor.waitIsFocusOwner()
                 val secondScratchName = secondScratchEditor.editor.getVirtualFile().getName()
                 assertTrue(secondScratchName.startsWith("jwt-") && secondScratchName.endsWith(".json"))
                 assertTrue(firstScratchName != secondScratchName, "A different payload should select a different scratch file")
